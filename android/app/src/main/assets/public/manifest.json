@@ -1,0 +1,17 @@
+{
+  "short_name": "Neon Rider",
+  "name": "Neon Rider 3D",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "type": "image/svg+xml",
+      "sizes": "192x192 512x512",
+      "purpose": "any maskable"
+    }
+  ],
+  "start_url": "/",
+  "display": "fullscreen",
+  "theme_color": "#050510",
+  "background_color": "#050510",
+  "orientation": "landscape"
+}
