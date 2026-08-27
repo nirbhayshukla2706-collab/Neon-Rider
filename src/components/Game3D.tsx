@@ -1,6 +1,5 @@
 import React, { useRef, useMemo, useEffect, useState } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { App } from '@capacitor/app';
 import { Stars, Grid, Trail } from '@react-three/drei';
 import { EffectComposer, Bloom } from '@react-three/postprocessing';
 import { Volume2, VolumeX } from 'lucide-react';
@@ -428,11 +427,7 @@ export default function Game3D() {
   }, [status, setStatus]);
 
   const handleExit = async () => {
-    try {
-      await App.exitApp();
-    } catch (e) {
-      window.close();
-    }
+    window.close();
   };
 
   return (
