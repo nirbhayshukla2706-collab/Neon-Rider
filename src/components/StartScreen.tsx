@@ -1,0 +1,252 @@
+import React, { useState, useEffect } from 'react';
+import { useGameStore } from '../store';
+import { soundFX } from '../utils/audio';
+import { musicManager } from '../utils/musicManager';
+import SettingsModal from './SettingsModal';
+import { Trophy, Volume2, VolumeX, Music } from 'lucide-react';
+
+export default function StartScreen() {
+  const setStatus = useGameStore((s) => s.setStatus);
+  const isMuted = useGameStore((s) => s.isMuted);
+  const toggleMute = useGameStore((s) => s.toggleMute);
+  const highScore = useGameStore((s) => s.highScore);
+
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isHovered, setIsHovered] = useState(false);
+
+  // Play start screen theme on mount
+  useEffect(() => {
+    if (!isMuted) {
+      musicManager.playTheme('start');
+    }
+  }, [isMuted]);
+
+  // Handle keyboard shortcut to start or pause
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      musicManager.unlock();
+      if (isSettingsOpen) {
+        if (e.key === 'Escape') setIsSettingsOpen(false);
+        return;
+      }
+      if (e.code === 'Space' || e.code === 'Enter') {
+        e.preventDefault();
+        handleStart();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isSettingsOpen, isMuted]);
+
+  const handleStart = () => {
+    musicManager.unlock();
+    soundFX.playStart(isMuted);
+    setStatus('difficulty');
+  };
+
+  const openSettings = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    musicManager.unlock();
+    soundFX.playClick(isMuted);
+    setIsSettingsOpen(true);
+  };
+
+  const toggleSound = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    soundFX.playClick(!isMuted);
+    toggleMute();
+  };
+
+  return (
+    <div
+      id="neon-rider-start-screen"
+      className="relative w-full h-screen overflow-hidden select-none bg-[#050510]"
+      style={{ fontFamily: 'var(--font-orbitron), sans-serif' }}
+    >
+      {/* Background Graphic matching Version 2 screenshot */}
+      <div className="absolute inset-0 z-0">
+        <img
+          src="/assets/neon_rider_v2_bg.jpg"
+          alt="Neon Rider 3D Universe"
+          className="w-full h-full object-cover object-center pointer-events-none scale-[1.02] transform transition-transform duration-1000"
+          referrerPolicy="no-referrer"
+        />
+        {/* Subtle Vignette & Neon Edge Bloom */}
+        <div className="absolute inset-0 bg-gradient-to-t from-[#050510]/80 via-transparent to-[#050510]/40 pointer-events-none" />
+        <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_40%,rgba(5,5,16,0.6)_100%)] pointer-events-none" />
+      </div>
+
+      {/* Floating Space Dust / Particle Atmosphere */}
+      <div className="absolute inset-0 z-[1] pointer-events-none overflow-hidden">
+        <div className="absolute top-1/4 left-1/5 w-1.5 h-1.5 rounded-full bg-cyan-300 shadow-[0_0_10px_#00f0ff] animate-pulse" />
+        <div className="absolute top-1/3 right-1/4 w-2 h-2 rounded-full bg-fuchsia-400 shadow-[0_0_12px_#ff00ff] animate-pulse duration-1000" />
+        <div className="absolute bottom-1/3 left-1/3 w-1.5 h-1.5 rounded-full bg-blue-400 shadow-[0_0_8px_#0088ff] animate-pulse duration-700" />
+        <div className="absolute top-1/2 right-1/6 w-1 h-1 rounded-full bg-yellow-300 shadow-[0_0_6px_#ffaa00] animate-pulse duration-500" />
+      </div>
+
+      {/* Top Bar Header Navigation */}
+      <header className="absolute top-0 left-0 right-0 z-20 p-4 sm:p-6 md:p-8 flex items-center justify-between pointer-events-auto">
+        {/* Top Left: High Score Pill & Sound Toggle */}
+        <div className="flex items-center gap-3">
+          {highScore > 0 && (
+            <div
+              id="high-score-badge"
+              className="flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-black/60 backdrop-blur-md border border-cyan-500/40 text-cyan-300 shadow-[0_0_15px_rgba(0,240,255,0.3)] text-xs sm:text-sm font-bold"
+            >
+              <Trophy size={16} className="text-amber-400 animate-bounce duration-1000" />
+              <span className="text-gray-400 uppercase text-[10px] sm:text-xs">BEST:</span>
+              <span className="text-amber-300 font-black tracking-wider">{highScore}</span>
+            </div>
+          )}
+
+          <button
+            id="sound-toggle-btn"
+            onClick={toggleSound}
+            className="p-2 sm:p-2.5 rounded-xl bg-black/60 backdrop-blur-md border border-cyan-500/40 text-cyan-400 hover:text-white hover:border-cyan-300 transition-all shadow-[0_0_10px_rgba(0,255,255,0.2)]"
+            title={isMuted ? 'Unmute Audio' : 'Mute Audio'}
+            aria-label="Toggle Audio"
+          >
+            {isMuted ? <VolumeX size={18} className="text-red-400" /> : <Volume2 size={18} />}
+          </button>
+        </div>
+
+        {/* Top Right: Glowing Neon Pause/Menu Button [ || ] matching screenshot */}
+        <button
+          id="start-menu-button"
+          onClick={openSettings}
+          className="group relative flex items-center justify-center w-12 h-12 sm:w-14 sm:h-14 rounded-xl sm:rounded-2xl bg-cyan-950/40 backdrop-blur-md border-2 border-cyan-400 shadow-[0_0_20px_rgba(0,240,255,0.8),inset_0_0_10px_rgba(0,240,255,0.4)] hover:shadow-[0_0_30px_rgba(0,240,255,1),inset_0_0_15px_rgba(0,240,255,0.6)] hover:border-white transition-all duration-300 active:scale-95"
+          aria-label="Settings and Options"
+          title="Game Menu"
+        >
+          {/* Glowing double pause bars || */}
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            <span className="w-1 sm:w-1.5 h-5 sm:h-6 rounded-sm bg-cyan-300 shadow-[0_0_8px_#00f0ff] group-hover:bg-white group-hover:shadow-[0_0_12px_#ffffff] transition-colors" />
+            <span className="w-1 sm:w-1.5 h-5 sm:h-6 rounded-sm bg-cyan-300 shadow-[0_0_8px_#00f0ff] group-hover:bg-white group-hover:shadow-[0_0_12px_#ffffff] transition-colors" />
+          </div>
+        </button>
+      </header>
+
+      {/* Main Center Content: Futuristic Logo and Start CTA */}
+      <main className="relative z-10 w-full h-full flex flex-col items-center justify-between pt-16 sm:pt-20 md:pt-24 pb-8 sm:pb-12 px-4 pointer-events-none">
+        {/* LOGO CONTAINER */}
+        <div className="relative flex flex-col items-center justify-center mt-4 sm:mt-8 md:mt-12">
+          {/* Cosmic Glowing Neon Ring behind logo */}
+          <div className="absolute -top-12 sm:-top-16 w-56 h-56 sm:w-72 sm:h-72 md:w-96 md:h-96 rounded-full border-4 border-fuchsia-500/40 shadow-[0_0_60px_rgba(255,0,255,0.5),inset_0_0_40px_rgba(0,255,255,0.3)] pointer-events-none opacity-80" />
+          <div className="absolute -top-12 sm:-top-16 w-56 h-56 sm:w-72 sm:h-72 md:w-96 md:h-96 rounded-full border-t-4 border-r-4 border-cyan-400/80 pointer-events-none" />
+
+          {/* Horizontal Laser Flare Streak */}
+          <div className="absolute top-12 sm:top-16 md:top-20 w-80 sm:w-[480px] md:w-[680px] h-[2px] bg-gradient-to-r from-transparent via-cyan-400 to-transparent shadow-[0_0_15px_#00f0ff] pointer-events-none opacity-90" />
+
+          {/* "Neon Rider" Angular Cyber Frame & Title */}
+          <div className="relative px-6 sm:px-10 py-2 sm:py-3.5 my-1">
+            {/* High-tech SVG polygon chamfered border matching screenshot */}
+            <svg
+              className="absolute inset-0 w-full h-full pointer-events-none filter drop-shadow-[0_0_15px_rgba(0,240,255,0.9)]"
+              viewBox="0 0 400 80"
+              preserveAspectRatio="none"
+            >
+              <polygon
+                points="25,4 375,4 395,40 375,76 25,76 5,40"
+                fill="rgba(5, 10, 30, 0.35)"
+                stroke="#00f0ff"
+                strokeWidth="3.5"
+                strokeLinejoin="round"
+              />
+              {/* Corner accent details */}
+              <polyline points="35,12 365,12" stroke="#ffffff" strokeWidth="1" opacity="0.6" />
+              <circle cx="25" cy="4" r="2" fill="#00f0ff" />
+              <circle cx="375" cy="4" r="2" fill="#00f0ff" />
+              <circle cx="375" cy="76" r="2" fill="#00f0ff" />
+              <circle cx="25" cy="76" r="2" fill="#00f0ff" />
+            </svg>
+
+            <h1
+              id="neon-rider-logo-title"
+              className="relative z-10 text-4xl sm:text-6xl md:text-7xl lg:text-8xl font-black italic tracking-wider uppercase text-transparent bg-clip-text bg-gradient-to-b from-white via-cyan-200 to-cyan-400 drop-shadow-[0_0_25px_rgba(0,240,255,0.95)] px-4"
+              style={{
+                fontFamily: 'var(--font-orbitron), sans-serif',
+                WebkitTextStroke: '1px rgba(0, 240, 255, 0.6)',
+              }}
+            >
+              Neon Rider
+            </h1>
+          </div>
+
+          {/* "3D" Fire Gradient & Cyber Accent Wings */}
+          <div className="relative flex items-center justify-center gap-3 sm:gap-6 mt-0 sm:mt-1">
+            {/* Left cybernetic horizontal bracket bar */}
+            <div className="flex items-center gap-1">
+              <span className="w-8 sm:w-16 md:w-24 h-[3px] bg-gradient-to-r from-transparent to-fuchsia-500 shadow-[0_0_8px_#ff00ff]" />
+              <span className="w-2.5 h-2.5 rotate-45 border-t-2 border-r-2 border-fuchsia-400" />
+            </div>
+
+            <span
+              id="neon-rider-logo-3d"
+              className="text-4xl sm:text-6xl md:text-7xl lg:text-8xl font-black italic tracking-tight text-transparent bg-clip-text bg-gradient-to-b from-fuchsia-500 via-pink-500 to-amber-400 drop-shadow-[0_0_25px_rgba(255,0,128,0.95)]"
+              style={{
+                fontFamily: 'var(--font-orbitron), sans-serif',
+                WebkitTextStroke: '1px rgba(255, 120, 0, 0.5)',
+              }}
+            >
+              3D
+            </span>
+
+            {/* Right cybernetic horizontal bracket bar */}
+            <div className="flex items-center gap-1">
+              <span className="w-2.5 h-2.5 rotate-45 border-b-2 border-l-2 border-amber-400" />
+              <span className="w-8 sm:w-16 md:w-24 h-[3px] bg-gradient-to-l from-transparent to-amber-500 shadow-[0_0_8px_#ffaa00]" />
+            </div>
+          </div>
+        </div>
+
+        {/* BOTTOM SECTION: "PRESS TO START" BUTTON */}
+        <div className="w-full flex flex-col items-center gap-4 sm:gap-6 pointer-events-auto mb-4">
+          {/* "PRESS TO START" Cyber Bracket Button matching screenshot */}
+          <button
+            id="press-to-start-button"
+            onClick={handleStart}
+            onMouseEnter={() => setIsHovered(true)}
+            onMouseLeave={() => setIsHovered(false)}
+            className="group relative flex items-center justify-center gap-3 sm:gap-5 px-6 sm:px-10 py-3 sm:py-4 transition-all duration-300 transform hover:scale-105 active:scale-95 cursor-pointer focus:outline-none"
+            aria-label="Press to Start Game"
+          >
+            {/* Left Bracket Graphic */}
+            <div className="flex items-center">
+              <span className="w-4 sm:w-8 h-[2.5px] bg-cyan-400 shadow-[0_0_10px_#00f0ff]" />
+              <div className="w-3 sm:w-4 h-6 sm:h-8 border-t-2 border-l-2 border-b-2 border-cyan-400 shadow-[0_0_10px_#00f0ff]" />
+            </div>
+
+            {/* Glowing Text */}
+            <span
+              className="text-xl sm:text-2xl md:text-3xl font-black italic tracking-[0.25em] text-transparent bg-clip-text bg-gradient-to-r from-cyan-300 via-white to-cyan-300 drop-shadow-[0_0_15px_rgba(0,240,255,0.95)] animate-neon-pulse"
+              style={{ fontFamily: 'var(--font-orbitron), sans-serif' }}
+            >
+              PRESS TO START
+            </span>
+
+            {/* Right Bracket Graphic */}
+            <div className="flex items-center">
+              <div className="w-3 sm:w-4 h-6 sm:h-8 border-t-2 border-r-2 border-b-2 border-cyan-400 shadow-[0_0_10px_#00f0ff]" />
+              <span className="w-4 sm:w-8 h-[2.5px] bg-cyan-400 shadow-[0_0_10px_#00f0ff]" />
+            </div>
+
+            {/* Glowing ambient floor aura under button */}
+            <div className="absolute -bottom-2 inset-x-8 h-4 bg-cyan-500/20 blur-md pointer-events-none rounded-full" />
+          </button>
+
+          {/* Quick Subtitle Hint */}
+          <div className="text-[11px] sm:text-xs text-cyan-300/70 tracking-widest uppercase font-semibold font-sans">
+            Press Space / Click Anywhere • Drag to Steer
+          </div>
+        </div>
+      </main>
+
+      {/* Settings / Options Modal */}
+      <SettingsModal
+        isOpen={isSettingsOpen}
+        onClose={() => setIsSettingsOpen(false)}
+        isPausedMode={false}
+      />
+    </div>
+  );
+}

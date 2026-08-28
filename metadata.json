@@ -1,5 +1,6 @@
 {
   "name": "Neon Rider 3D",
-  "description": "A high-speed 3D neon racing game with stunning graphics.",
-  "requestFramePermissions": []
+  "description": "A high-speed 3D neon sci-fi racing game with stunning synthwave visuals, glowing cosmic tracks, and adrenaline-fueled speed.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

@@ -1,11 +1,17 @@
 import React, { useRef, useMemo, useEffect, useState } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { Stars, Grid, Trail } from '@react-three/drei';
+import { Stars } from '@react-three/drei';
 import { EffectComposer, Bloom } from '@react-three/postprocessing';
-import { Volume2, VolumeX } from 'lucide-react';
-import { useGameStore, gameRefs } from '../store';
+import { Volume2, VolumeX, Trophy, Disc, Zap, Heart, Sparkles, AlertTriangle, Flag, Settings } from 'lucide-react';
+import { useGameStore, gameRefs, LEVEL_CONFIGS, getObstacleCount, getPowerupCount, triggerHaptic, isMobileDevice } from '../store';
+import { soundFX } from '../utils/audio';
+import { musicManager } from '../utils/musicManager';
 import * as THREE from 'three';
-import { motion, AnimatePresence } from 'motion/react';
+import StartScreen from './StartScreen';
+import DifficultySelectScreen from './DifficultySelectScreen';
+import LevelSelectScreen from './LevelSelectScreen';
+import LevelCompleteModal from './LevelCompleteModal';
+import SettingsModal from './SettingsModal';
 
 function PowerupTimer({ type, endTime }: { type: string; endTime: number }) {
   const [timeLeft, setTimeLeft] = useState(0);
@@ -23,23 +29,23 @@ function PowerupTimer({ type, endTime }: { type: string; endTime: number }) {
       } else {
         setTimeLeft(remaining);
       }
-    }, 50);
+    }, 100);
     return () => clearInterval(interval);
   }, [endTime]);
 
   if (timeLeft <= 0) return null;
 
-  const maxTime = type === 'weapon' ? 5000 : 3000;
-  const percentage = (timeLeft / maxTime) * 100;
+  const maxTime = type === 'weapon' ? 5000 : 3500;
+  const percentage = Math.max(0, Math.min(100, (timeLeft / maxTime) * 100));
 
   return (
-    <div className="flex flex-col gap-1 w-48">
-      <div className={`text-xs font-bold ${type === 'weapon' ? 'text-fuchsia-400' : 'text-yellow-400'}`}>
-        {type.toUpperCase()} ACTIVE
+    <div className="flex flex-col gap-1 w-36 sm:w-44 bg-black/65 backdrop-blur-sm p-1.5 sm:p-2 rounded-lg border border-cyan-500/30">
+      <div className={`text-[9px] sm:text-[10px] font-black tracking-wider ${type === 'weapon' ? 'text-fuchsia-400' : 'text-amber-400'}`}>
+        {type.toUpperCase()} OVERDRIVE
       </div>
-      <div className="h-1.5 bg-gray-800 rounded-full overflow-hidden">
-        <div 
-          className={`h-full ${type === 'weapon' ? 'bg-fuchsia-500' : 'bg-yellow-500'}`}
+      <div className="h-1.5 bg-gray-900 rounded-full overflow-hidden">
+        <div
+          className={`h-full ${type === 'weapon' ? 'bg-fuchsia-500 shadow-[0_0_8px_#ff00ff]' : 'bg-amber-500 shadow-[0_0_8px_#ffaa00]'}`}
           style={{ width: `${percentage}%` }}
         />
       </div>
@@ -47,174 +53,650 @@ function PowerupTimer({ type, endTime }: { type: string; endTime: number }) {
   );
 }
 
-function Ship() {
+// ============================================================================
+// BRAND-NEW APEX PHANTOM INTERCEPTOR (Glitch-Free Aero-X Starfighter)
+// Engineered with non-overlapping stealth monocoque fuselage, razor photon rails,
+// canted aero-stabilizers, twin heavy ion turbines, and pivot-locked flame plumes
+// ============================================================================
+function Ship({ keysPressed }: { keysPressed: React.MutableRefObject<{ left: boolean; right: boolean }> }) {
   const ref = useRef<THREE.Group>(null);
+  
+  // Pivot-anchored engine flame groups (Base locked to nozzle rim; scales outward along Z!)
+  const leftFlameRef = useRef<THREE.Group>(null);
+  const rightFlameRef = useRef<THREE.Group>(null);
+  const centerFlameRef = useRef<THREE.Group>(null);
+
+  // Powerup visual mesh refs
+  const shieldMeshRef = useRef<THREE.Mesh>(null);
+  const innerShieldRef = useRef<THREE.Mesh>(null);
+  const boostContrailLeftRef = useRef<THREE.Mesh>(null);
+  const boostContrailRightRef = useRef<THREE.Mesh>(null);
+  const weaponGroupRef = useRef<THREE.Group>(null);
+
+  const currentX = useRef(0);
+  const currentRoll = useRef(0);
+  const currentPitch = useRef(0);
+
   const { viewport } = useThree();
-  const status = useGameStore(s => s.status);
-  const shield = useGameStore(s => s.shield);
-  const weaponEndTime = useGameStore(s => s.weaponEndTime);
-  const boostEndTime = useGameStore(s => s.boostEndTime);
+  const status = useGameStore((s) => s.status);
+  const shipColor = useGameStore((s) => s.shipColor);
 
-  const [now, setNow] = useState(Date.now());
-
-  useFrame((state) => {
+  useFrame((state, delta) => {
     if (status !== 'playing') return;
-    
-    setNow(Date.now());
 
-    // Pointer x goes from -1 to 1. Map it to world coordinates.
-    const targetX = (state.pointer.x * viewport.width) / 2;
-    const clampedX = Math.max(Math.min(targetX, 8), -8);
+    const clampedDelta = Math.min(delta, 0.033);
+    const now = Date.now();
+    const gameState = useGameStore.getState();
+    const isBoostActive = gameState.boostEndTime > now;
+    const isShieldActive = gameState.shield;
+    const isWeaponActive = gameState.weaponEndTime > now;
+
+    // Toggle powerup visuals imperatively without re-rendering React
+    if (shieldMeshRef.current) shieldMeshRef.current.visible = isShieldActive;
+    if (innerShieldRef.current) {
+      innerShieldRef.current.visible = isShieldActive;
+      if (isShieldActive) {
+        innerShieldRef.current.rotation.y += clampedDelta * 1.5;
+        innerShieldRef.current.rotation.x += clampedDelta * 0.8;
+      }
+    }
+    if (boostContrailLeftRef.current) boostContrailLeftRef.current.visible = isBoostActive;
+    if (boostContrailRightRef.current) boostContrailRightRef.current.visible = isBoostActive;
+    if (weaponGroupRef.current) weaponGroupRef.current.visible = isWeaponActive;
+
+    // Steering input calculation: Keyboard or Touch Buttons or Drag or Pointer
+    let steerDir = 0;
+    if (keysPressed.current.left) steerDir -= 1;
+    if (keysPressed.current.right) steerDir += 1;
+
+    let targetX = currentX.current;
+    if (steerDir !== 0) {
+      targetX += steerDir * clampedDelta * 16.5;
+    } else if (gameRefs.touchActive) {
+      targetX = gameRefs.touchX;
+    } else {
+      const pointerX = (state.pointer.x * viewport.width) / 2;
+      targetX = pointerX;
+    }
+
+    targetX = Math.max(Math.min(targetX, 7.5), -7.5);
+    currentX.current = targetX;
 
     if (ref.current) {
-      // Smooth movement
-      ref.current.position.x = THREE.MathUtils.lerp(ref.current.position.x, clampedX, 0.1);
-      // Tilt based on movement
-      ref.current.rotation.z = (ref.current.position.x - clampedX) * -0.15;
+      // Smooth position interpolation
+      ref.current.position.x = THREE.MathUtils.lerp(ref.current.position.x, targetX, 0.18);
       
+      // Floating anti-gravity hover bobbing (fluid levitation feel)
+      const hover = Math.sin(state.clock.elapsedTime * 3.6) * 0.035;
+      ref.current.position.y = -1.3 + hover;
+
+      // Dynamic banking tilt into turns
+      const rollTarget = (ref.current.position.x - targetX) * -0.28;
+      currentRoll.current = THREE.MathUtils.lerp(currentRoll.current, rollTarget, 0.18);
+      ref.current.rotation.z = currentRoll.current;
+      ref.current.rotation.y = currentRoll.current * 0.42;
+
+      // Subtle aerodynamic pitch
+      const targetPitch = isBoostActive ? -0.06 : 0.02;
+      currentPitch.current = THREE.MathUtils.lerp(currentPitch.current, targetPitch, 0.1);
+      ref.current.rotation.x = currentPitch.current;
+
       // Update global ref for collision detection
       gameRefs.shipX = ref.current.position.x;
     }
+
+    // High-performance flame flicker & boost scaling
+    const t = state.clock.elapsedTime * 40;
+    const boostMult = isBoostActive ? 2.2 : 1.0;
+    const pulse1 = (1 + Math.sin(t) * 0.18) * boostMult;
+    const pulse2 = (1 + Math.sin(t + 1.4) * 0.18) * boostMult;
+
+    // Base stays pinned at nozzle rim; scales backward along Z
+    if (leftFlameRef.current) {
+      leftFlameRef.current.scale.set(1, 1, pulse1);
+    }
+    if (rightFlameRef.current) {
+      rightFlameRef.current.scale.set(1, 1, pulse2);
+    }
+    if (centerFlameRef.current) {
+      centerFlameRef.current.scale.set(1, 1, isBoostActive ? (1 + Math.sin(t * 1.5) * 0.25) * 2.8 : 0.001);
+    }
   });
 
-  const isWeaponActive = weaponEndTime > now;
-  const isBoostActive = boostEndTime > now;
-
   return (
-    <group ref={ref} position={[0, -1.5, 0]}>
-      <Trail width={1.5} length={6} color={new THREE.Color('#00ffff')} attenuation={(t) => t * t}>
-        <mesh rotation={[-Math.PI / 2, 0, 0]}>
-          <coneGeometry args={[0.6, 1.8, 3]} />
-          <meshStandardMaterial color="#00ffff" emissive="#00ffff" emissiveIntensity={2} wireframe />
-        </mesh>
-      </Trail>
-      {/* Core glow */}
-      <mesh position={[0, 0, 0.5]}>
-        <sphereGeometry args={[0.3, 16, 16]} />
+    <group ref={ref} position={[0, -1.3, 0]}>
+      {/* Dedicated Follow Lights: Keeps the white rocket hull brightly illuminated everywhere */}
+      <pointLight position={[0, 2.2, 0.2]} color="#ffffff" intensity={2.8} distance={10} decay={1.2} />
+      <pointLight position={[0, -0.4, 0.6]} color={shipColor} intensity={2.2} distance={8} decay={1.5} />
+
+      {/* ==================================================================== */}
+      {/* 1. CENTRAL FUSELAGE: Gleaming High-Visibility Pure White Hull        */}
+      {/* ==================================================================== */}
+      {/* Forward Tapered White Ceramic Chassis */}
+      <mesh position={[0, 0, -0.9]} rotation={[Math.PI / 2, 0, 0]}>
+        <cylinderGeometry args={[0.06, 0.38, 1.8, 6]} />
+        <meshStandardMaterial
+          color="#ffffff"
+          roughness={0.18}
+          metalness={0.15}
+          emissive="#ffffff"
+          emissiveIntensity={0.22}
+        />
+      </mesh>
+
+      {/* Mid & Aft White Ceramic Fuselage Hull */}
+      <mesh position={[0, 0, 0.4]} rotation={[Math.PI / 2, 0, 0]}>
+        <cylinderGeometry args={[0.38, 0.44, 1.2, 6]} />
+        <meshStandardMaterial
+          color="#ffffff"
+          roughness={0.18}
+          metalness={0.15}
+          emissive="#ffffff"
+          emissiveIntensity={0.22}
+        />
+      </mesh>
+
+      {/* Titanium Alloy Needle Probe at the tip */}
+      <mesh position={[0, 0, -1.95]} rotation={[Math.PI / 2, 0, 0]}>
+        <cylinderGeometry args={[0.015, 0.06, 0.35, 8]} />
+        <meshStandardMaterial color="#ffffff" metalness={0.95} roughness={0.1} />
+      </mesh>
+
+      {/* Needle Probe Plasma Emitter Glow Dot */}
+      <mesh position={[0, 0, -2.12]}>
+        <sphereGeometry args={[0.045, 8, 8]} />
+        <meshBasicMaterial color={shipColor} />
+      </mesh>
+
+      {/* Central High-Contrast Carbon Racing Stripe running along dorsal spine */}
+      <mesh position={[0, 0.19, -0.15]}>
+        <boxGeometry args={[0.1, 0.04, 2.1]} />
+        <meshStandardMaterial color="#0f172a" roughness={0.4} metalness={0.6} />
+      </mesh>
+
+      {/* Razor-Thin Dorsal Neon Spine Rail running on top of stripe */}
+      <mesh position={[0, 0.21, -0.15]}>
+        <boxGeometry args={[0.04, 0.04, 2.05]} />
+        <meshStandardMaterial color={shipColor} emissive={shipColor} emissiveIntensity={3.5} />
+      </mesh>
+
+      {/* ==================================================================== */}
+      {/* 2. COCKPIT VISOR: Aerodynamic crystalline canopy with HUD telemetry */}
+      {/* ==================================================================== */}
+      <mesh position={[0, 0.2, -0.45]} rotation={[Math.PI / 2, 0, 0]}>
+        <cylinderGeometry args={[0.1, 0.22, 0.8, 8]} />
+        <meshStandardMaterial
+          color={shipColor}
+          emissive={shipColor}
+          emissiveIntensity={2.5}
+          roughness={0.1}
+          metalness={0.8}
+        />
+      </mesh>
+
+      {/* Inner Holographic HUD Core */}
+      <mesh position={[0, 0.21, -0.4]}>
+        <boxGeometry args={[0.08, 0.06, 0.4]} />
         <meshBasicMaterial color="#ffffff" />
       </mesh>
 
-      {/* Shield Aura */}
-      {shield && (
+      {/* ==================================================================== */}
+      {/* 3. SWEPT DELTA AERO-WINGS: Crisp Pure White with Glowing Photon Rails */}
+      {/* ==================================================================== */}
+      {/* Left Main Wing Plate (Pure White) */}
+      <mesh position={[-1.0, -0.02, 0.2]} rotation={[0, 0.28, -0.04]}>
+        <boxGeometry args={[1.45, 0.04, 1.15]} />
+        <meshStandardMaterial
+          color="#ffffff"
+          roughness={0.2}
+          metalness={0.15}
+          emissive="#ffffff"
+          emissiveIntensity={0.2}
+        />
+      </mesh>
+
+      {/* Left Wing Upper Carbon Accent Inlay */}
+      <mesh position={[-0.95, 0.005, 0.22]} rotation={[0, 0.28, -0.04]}>
+        <boxGeometry args={[0.7, 0.02, 0.7]} />
+        <meshStandardMaterial color="#1e293b" roughness={0.3} metalness={0.8} />
+      </mesh>
+
+      {/* Left Wing Leading-Edge Photon Rail */}
+      <mesh position={[-1.0, 0.015, -0.34]} rotation={[0, 0.28, -0.04]}>
+        <boxGeometry args={[1.5, 0.025, 0.035]} />
+        <meshStandardMaterial color={shipColor} emissive={shipColor} emissiveIntensity={3.8} />
+      </mesh>
+
+      {/* Left Canted Vertical Winglet (Pure White Stabilizer) */}
+      <group position={[-1.75, 0.18, 0.42]} rotation={[0, 0, -0.32]}>
         <mesh>
-          <sphereGeometry args={[1.2, 16, 16]} />
-          <meshStandardMaterial color="#0088ff" emissive="#0088ff" emissiveIntensity={1} transparent opacity={0.3} wireframe />
+          <boxGeometry args={[0.04, 0.45, 0.65]} />
+          <meshStandardMaterial
+            color="#ffffff"
+            roughness={0.2}
+            metalness={0.15}
+            emissive="#ffffff"
+            emissiveIntensity={0.2}
+          />
         </mesh>
-      )}
+        {/* Winglet Glowing Trailing Edge */}
+        <mesh position={[0, 0, 0.33]}>
+          <boxGeometry args={[0.05, 0.44, 0.04]} />
+          <meshStandardMaterial color="#ff007f" emissive="#ff007f" emissiveIntensity={4} />
+        </mesh>
+      </group>
 
-      {/* Boost Aura */}
-      {isBoostActive && (
+      {/* Right Main Wing Plate (Pure White) */}
+      <mesh position={[1.0, -0.02, 0.2]} rotation={[0, -0.28, 0.04]}>
+        <boxGeometry args={[1.45, 0.04, 1.15]} />
+        <meshStandardMaterial
+          color="#ffffff"
+          roughness={0.2}
+          metalness={0.15}
+          emissive="#ffffff"
+          emissiveIntensity={0.2}
+        />
+      </mesh>
+
+      {/* Right Wing Upper Carbon Accent Inlay */}
+      <mesh position={[0.95, 0.005, 0.22]} rotation={[0, -0.28, 0.04]}>
+        <boxGeometry args={[0.7, 0.02, 0.7]} />
+        <meshStandardMaterial color="#1e293b" roughness={0.3} metalness={0.8} />
+      </mesh>
+
+      {/* Right Wing Leading-Edge Photon Rail */}
+      <mesh position={[1.0, 0.015, -0.34]} rotation={[0, -0.28, 0.04]}>
+        <boxGeometry args={[1.5, 0.025, 0.035]} />
+        <meshStandardMaterial color={shipColor} emissive={shipColor} emissiveIntensity={3.8} />
+      </mesh>
+
+      {/* Right Canted Vertical Winglet (Pure White Stabilizer) */}
+      <group position={[1.75, 0.18, 0.42]} rotation={[0, 0, 0.32]}>
+        <mesh>
+          <boxGeometry args={[0.04, 0.45, 0.65]} />
+          <meshStandardMaterial
+            color="#ffffff"
+            roughness={0.2}
+            metalness={0.15}
+            emissive="#ffffff"
+            emissiveIntensity={0.2}
+          />
+        </mesh>
+        {/* Winglet Glowing Trailing Edge */}
+        <mesh position={[0, 0, 0.33]}>
+          <boxGeometry args={[0.05, 0.44, 0.04]} />
+          <meshStandardMaterial color="#ff007f" emissive="#ff007f" emissiveIntensity={4} />
+        </mesh>
+      </group>
+
+      {/* ==================================================================== */}
+      {/* 4. DUAL HEAVY ION ENGINES: White Nacelles with Polished Chrome Rings  */}
+      {/* ==================================================================== */}
+      {/* Left Engine Pod */}
+      <group position={[-0.62, 0.03, 0.35]}>
+        {/* Aerodynamic Forward Intake Cowl (Platinum Chrome) */}
+        <mesh position={[0, 0, -0.5]} rotation={[Math.PI / 2, 0, 0]}>
+          <cylinderGeometry args={[0.16, 0.18, 0.25, 10]} />
+          <meshStandardMaterial
+            color="#e2e8f0"
+            roughness={0.2}
+            metalness={0.7}
+            emissive="#cbd5e1"
+            emissiveIntensity={0.15}
+          />
+        </mesh>
+        {/* Main Turbine Barrel (Pure White Armor) */}
         <mesh rotation={[Math.PI / 2, 0, 0]}>
-          <coneGeometry args={[1.5, 4, 8]} />
-          <meshStandardMaterial color="#ffff00" emissive="#ffff00" emissiveIntensity={2} transparent opacity={0.2} wireframe />
+          <cylinderGeometry args={[0.18, 0.2, 0.75, 10]} />
+          <meshStandardMaterial
+            color="#ffffff"
+            roughness={0.2}
+            metalness={0.15}
+            emissive="#ffffff"
+            emissiveIntensity={0.2}
+          />
         </mesh>
-      )}
+        {/* Titanium Exhaust Nozzle (Polished Silver) */}
+        <mesh position={[0, 0, 0.45]} rotation={[Math.PI / 2, 0, 0]}>
+          <cylinderGeometry args={[0.2, 0.16, 0.22, 10]} />
+          <meshStandardMaterial color="#cbd5e1" roughness={0.15} metalness={0.92} />
+        </mesh>
+        {/* Internal Glowing Core Ring */}
+        <mesh position={[0, 0, 0.54]} rotation={[Math.PI / 2, 0, 0]}>
+          <ringGeometry args={[0.06, 0.15, 12]} />
+          <meshBasicMaterial color={shipColor} />
+        </mesh>
+      </group>
 
-      {/* Weapon visual (laser cannon) */}
-      {isWeaponActive && (
-        <mesh position={[0, 0, -1]} rotation={[Math.PI / 2, 0, 0]}>
-          <cylinderGeometry args={[0.1, 0.1, 2, 8]} />
+      {/* Right Engine Pod */}
+      <group position={[0.62, 0.03, 0.35]}>
+        {/* Aerodynamic Forward Intake Cowl (Platinum Chrome) */}
+        <mesh position={[0, 0, -0.5]} rotation={[Math.PI / 2, 0, 0]}>
+          <cylinderGeometry args={[0.16, 0.18, 0.25, 10]} />
+          <meshStandardMaterial
+            color="#e2e8f0"
+            roughness={0.2}
+            metalness={0.7}
+            emissive="#cbd5e1"
+            emissiveIntensity={0.15}
+          />
+        </mesh>
+        {/* Main Turbine Barrel (Pure White Armor) */}
+        <mesh rotation={[Math.PI / 2, 0, 0]}>
+          <cylinderGeometry args={[0.18, 0.2, 0.75, 10]} />
+          <meshStandardMaterial
+            color="#ffffff"
+            roughness={0.2}
+            metalness={0.15}
+            emissive="#ffffff"
+            emissiveIntensity={0.2}
+          />
+        </mesh>
+        {/* Titanium Exhaust Nozzle (Polished Silver) */}
+        <mesh position={[0, 0, 0.45]} rotation={[Math.PI / 2, 0, 0]}>
+          <cylinderGeometry args={[0.2, 0.16, 0.22, 10]} />
+          <meshStandardMaterial color="#cbd5e1" roughness={0.15} metalness={0.92} />
+        </mesh>
+        {/* Internal Glowing Core Ring */}
+        <mesh position={[0, 0, 0.54]} rotation={[Math.PI / 2, 0, 0]}>
+          <ringGeometry args={[0.06, 0.15, 12]} />
+          <meshBasicMaterial color={shipColor} />
+        </mesh>
+      </group>
+
+      {/* Center Auxiliary Warp Afterburner Nozzle (Polished Silver) */}
+      <mesh position={[0, 0.02, 0.98]} rotation={[Math.PI / 2, 0, 0]}>
+        <cylinderGeometry args={[0.14, 0.11, 0.18, 8]} />
+        <meshStandardMaterial color="#94a3b8" metalness={0.9} roughness={0.2} />
+      </mesh>
+
+      {/* ==================================================================== */}
+      {/* 5. PIVOT-ANCHORED GLITCH-FREE PLUMES: ZERO PENETRATION, ZERO GAPS   */}
+      {/* ==================================================================== */}
+      {/* Left Engine Plasma Plume (Base anchored at [0, 0, 0.95]) */}
+      <group ref={leftFlameRef} position={[-0.62, 0.03, 0.95]}>
+        <group position={[0, 0, 0.65]} rotation={[-Math.PI / 2, 0, 0]}>
+          {/* Outer high-energy plasma envelope */}
+          <mesh>
+            <coneGeometry args={[0.15, 1.3, 10]} />
+            <meshStandardMaterial
+              color={shipColor}
+              emissive={shipColor}
+              emissiveIntensity={3.8}
+              transparent
+              opacity={0.82}
+            />
+          </mesh>
+          {/* Inner white-hot needle core */}
+          <mesh position={[0, -0.22, 0]}>
+            <coneGeometry args={[0.06, 0.8, 8]} />
+            <meshBasicMaterial color="#ffffff" />
+          </mesh>
+        </group>
+      </group>
+
+      {/* Right Engine Plasma Plume (Base anchored at [0, 0, 0.95]) */}
+      <group ref={rightFlameRef} position={[0.62, 0.03, 0.95]}>
+        <group position={[0, 0, 0.65]} rotation={[-Math.PI / 2, 0, 0]}>
+          {/* Outer high-energy plasma envelope */}
+          <mesh>
+            <coneGeometry args={[0.15, 1.3, 10]} />
+            <meshStandardMaterial
+              color={shipColor}
+              emissive={shipColor}
+              emissiveIntensity={3.8}
+              transparent
+              opacity={0.82}
+            />
+          </mesh>
+          {/* Inner white-hot needle core */}
+          <mesh position={[0, -0.22, 0]}>
+            <coneGeometry args={[0.06, 0.8, 8]} />
+            <meshBasicMaterial color="#ffffff" />
+          </mesh>
+        </group>
+      </group>
+
+      {/* Center Hyperdrive Warp Flame (Fires up when Boost is active) */}
+      <group ref={centerFlameRef} position={[0, 0.02, 1.05]}>
+        <group position={[0, 0, 0.9]} rotation={[-Math.PI / 2, 0, 0]}>
+          <mesh>
+            <coneGeometry args={[0.22, 1.8, 10]} />
+            <meshStandardMaterial
+              color="#ffaa00"
+              emissive="#ffaa00"
+              emissiveIntensity={5}
+              transparent
+              opacity={0.9}
+            />
+          </mesh>
+          <mesh position={[0, -0.3, 0]}>
+            <coneGeometry args={[0.1, 1.1, 8]} />
+            <meshBasicMaterial color="#ffffff" />
+          </mesh>
+        </group>
+      </group>
+
+      {/* ==================================================================== */}
+      {/* 6. ADVANCED POWERUP VISUALIZERS: Geodesic forcefield & supersonic contrails */}
+      {/* ==================================================================== */}
+      {/* Shield: Non-clipping geodesic forcefield sphere */}
+      <mesh ref={shieldMeshRef} visible={false}>
+        <icosahedronGeometry args={[2.1, 2]} />
+        <meshStandardMaterial
+          color="#00f0ff"
+          emissive="#00f0ff"
+          emissiveIntensity={2.5}
+          transparent
+          opacity={0.28}
+          wireframe
+        />
+      </mesh>
+      {/* Shield: Soft refractive inner energy bubble */}
+      <mesh ref={innerShieldRef} visible={false}>
+        <sphereGeometry args={[2.0, 16, 16]} />
+        <meshStandardMaterial
+          color="#0066ff"
+          emissive="#0066ff"
+          emissiveIntensity={1.2}
+          transparent
+          opacity={0.12}
+        />
+      </mesh>
+
+      {/* Boost Supersonic Contrail Ribbons streaming from wingtips */}
+      <mesh ref={boostContrailLeftRef} visible={false} position={[-1.75, 0.18, 1.2]} rotation={[Math.PI / 2, 0, 0]}>
+        <cylinderGeometry args={[0.02, 0.08, 1.6, 6]} />
+        <meshStandardMaterial color="#ffaa00" emissive="#ffaa00" emissiveIntensity={4} transparent opacity={0.65} />
+      </mesh>
+      <mesh ref={boostContrailRightRef} visible={false} position={[1.75, 0.18, 1.2]} rotation={[Math.PI / 2, 0, 0]}>
+        <cylinderGeometry args={[0.02, 0.08, 1.6, 6]} />
+        <meshStandardMaterial color="#ffaa00" emissive="#ffaa00" emissiveIntensity={4} transparent opacity={0.65} />
+      </mesh>
+
+      {/* Weapon Powerup: Dual Heavy Wing-Root Plasma Blasters */}
+      <group ref={weaponGroupRef} visible={false}>
+        <mesh position={[-0.85, -0.06, -0.6]} rotation={[Math.PI / 2, 0, 0]}>
+          <cylinderGeometry args={[0.06, 0.07, 1.4, 8]} />
           <meshStandardMaterial color="#ff00ff" emissive="#ff00ff" emissiveIntensity={4} />
         </mesh>
-      )}
+        <mesh position={[0.85, -0.06, -0.6]} rotation={[Math.PI / 2, 0, 0]}>
+          <cylinderGeometry args={[0.06, 0.07, 1.4, 8]} />
+          <meshStandardMaterial color="#ff00ff" emissive="#ff00ff" emissiveIntensity={4} />
+        </mesh>
+      </group>
     </group>
   );
 }
 
+// World component with Glowing Checkpoint Rings, Speed Boost Pads, Obstacles & Powerups
 function World() {
-  const status = useGameStore(s => s.status);
-  const speed = useGameStore(s => s.speed);
-  const setStatus = useGameStore(s => s.setStatus);
-  const incScore = useGameStore(s => s.incScore);
-  const takeDamage = useGameStore(s => s.takeDamage);
-  const increaseSpeed = useGameStore(s => s.increaseSpeed);
-  const activatePowerup = useGameStore(s => s.activatePowerup);
-  const shield = useGameStore(s => s.shield);
+  const status = useGameStore((s) => s.status);
+  const difficulty = useGameStore((s) => s.difficulty);
+  const incScore = useGameStore((s) => s.incScore);
+  const collectRing = useGameStore((s) => s.collectRing);
+  const takeDamage = useGameStore((s) => s.takeDamage);
+  const increaseSpeed = useGameStore((s) => s.increaseSpeed);
+  const updateDistance = useGameStore((s) => s.updateDistance);
+  const activatePowerup = useGameStore((s) => s.activatePowerup);
+  const isMuted = useGameStore((s) => s.isMuted);
 
-  // Pre-generate items
-  const obstacles = useMemo(() => Array.from({ length: 25 }, () => ({
-    x: (Math.random() - 0.5) * 16,
-    y: -1.0,
-    z: -Math.random() * 120 - 20,
+  const obstacleCount = getObstacleCount(difficulty);
+  const powerupCount = getPowerupCount(difficulty);
+
+  // Shared geometries and materials to avoid duplicate GPU allocations
+  const obstacleGeom = useMemo(() => new THREE.OctahedronGeometry(0.85), []);
+  const obstacleMat = useMemo(() => new THREE.MeshStandardMaterial({
+    color: '#ff0055',
+    emissive: '#ff0055',
+    emissiveIntensity: 3.5,
+    roughness: 0.1,
+  }), []);
+
+  const ringGeom = useMemo(() => new THREE.TorusGeometry(1.25, 0.12, 10, 24), []);
+  const ringMat = useMemo(() => new THREE.MeshStandardMaterial({
+    color: '#00f0ff',
+    emissive: '#00f0ff',
+    emissiveIntensity: 3,
+  }), []);
+
+  const boostPadGeom = useMemo(() => new THREE.PlaneGeometry(2.2, 3.5), []);
+  const boostPadMat = useMemo(() => new THREE.MeshStandardMaterial({
+    color: '#ffaa00',
+    emissive: '#ffaa00',
+    emissiveIntensity: 3,
+  }), []);
+
+  const laserGeom = useMemo(() => new THREE.CylinderGeometry(0.08, 0.08, 2.2, 6), []);
+  const laserMat = useMemo(() => new THREE.MeshBasicMaterial({ color: '#ff00ff' }), []);
+
+  // Pre-generate obstacle hazards evenly spaced with dynamic lane distribution
+  const obstacles = useMemo(() => Array.from({ length: obstacleCount }, (_, i) => ({
+    x: ((i % 5) - 2) * 2.8 + (Math.random() - 0.5) * 1.2,
+    y: -0.9,
+    z: -30 - i * (130 / obstacleCount) - Math.random() * 12,
+  })), [obstacleCount]);
+
+  // Collectible Neon Speed Rings
+  const rings = useMemo(() => Array.from({ length: 8 }, (_, i) => ({
+    x: ((i % 4) - 1.5) * 3.2 + (Math.random() - 0.5) * 1.0,
+    y: -0.6,
+    z: -20 - i * 16 - Math.random() * 10,
   })), []);
 
-  const collectibles = useMemo(() => Array.from({ length: 15 }, () => ({
-    x: (Math.random() - 0.5) * 16,
-    y: -1.0,
-    z: -Math.random() * 120 - 10,
+  // Speed Boost Chevrons on track surface
+  const boostPads = useMemo(() => Array.from({ length: 5 }, (_, i) => ({
+    x: ((i % 3) - 1) * 4.2 + (Math.random() - 0.5) * 1.0,
+    y: -1.88,
+    z: -35 - i * 28 - Math.random() * 15,
   })), []);
 
-  const powerups = useMemo(() => Array.from({ length: 3 }, () => ({
-    x: (Math.random() - 0.5) * 16,
-    y: -1.0,
-    z: -100 - Math.random() * 300,
-    type: ['shield', 'weapon', 'boost'][Math.floor(Math.random() * 3)] as 'shield' | 'weapon' | 'boost'
-  })), []);
+  // Powerups dynamically scaled per difficulty
+  const powerups = useMemo(() => Array.from({ length: powerupCount }, (_, i) => ({
+    x: ((i % 4) - 1.5) * 3.0,
+    y: -0.9,
+    z: -80 - i * 65 - Math.random() * 30,
+    type: ['shield', 'weapon', 'boost'][i % 3] as 'shield' | 'weapon' | 'boost',
+  })), [powerupCount]);
 
   const obstacleGroup = useRef<THREE.Group>(null);
-  const collectibleGroup = useRef<THREE.Group>(null);
+  const ringGroup = useRef<THREE.Group>(null);
+  const boostPadGroup = useRef<THREE.Group>(null);
   const powerupGroup = useRef<THREE.Group>(null);
   const lasersGroup = useRef<THREE.Group>(null);
   const lastShotTime = useRef(0);
 
   useFrame((state, delta) => {
     if (status !== 'playing') return;
-    
+
+    // Clamp delta to prevent collision tunneling or physics jumps on frame drop
+    const clampedDelta = Math.min(delta, 0.033);
     const now = Date.now();
     const isWeaponActive = useGameStore.getState().weaponEndTime > now;
     const isBoostActive = useGameStore.getState().boostEndTime > now;
 
-    // Increase speed over time based on difficulty
-    increaseSpeed(delta);
-    
-    // Base speed + dynamic speed increase
-    let currentSpeed = speed;
-    if (isBoostActive) currentSpeed *= 2;
-    const moveZ = currentSpeed * delta * 60;
+    // Update flight distance & continuous score
+    updateDistance(clampedDelta);
 
+    // Increase speed gradually by 0.05 per second
+    increaseSpeed(clampedDelta);
+
+    // Current speed multiplier
+    let currentSpeed = useGameStore.getState().speed;
+    if (isBoostActive) currentSpeed *= 1.8;
+    const moveZ = currentSpeed * clampedDelta * 60;
+
+    // Obstacle movement & continuous swept collision detection
     if (obstacleGroup.current) {
       obstacleGroup.current.children.forEach((mesh) => {
+        const prevZ = mesh.position.z;
         mesh.position.z += moveZ;
-        mesh.rotation.x += delta * 2;
-        mesh.rotation.y += delta * 2;
+        mesh.rotation.x += clampedDelta * 1.8;
+        mesh.rotation.y += clampedDelta * 2.2;
 
-        // Collision check (Z range where ship is)
-        if (mesh.position.z > -1 && mesh.position.z < 1) {
-          if (Math.abs(mesh.position.x - gameRefs.shipX) < 1.2) {
+        // Continuous swept collision check with ship
+        if ((mesh.position.z >= -1.4 && mesh.position.z <= 1.4) || (prevZ < 0 && mesh.position.z >= 0)) {
+          if (Math.abs(mesh.position.x - gameRefs.shipX) < 1.15) {
             takeDamage();
-            // Instantly recycle to prevent multiple hits from the same obstacle
-            mesh.position.z = -100 - Math.random() * 50;
-            mesh.position.x = (Math.random() - 0.5) * 16;
+            soundFX.playCrash(isMuted);
+            // Recycle obstacle far ahead
+            mesh.position.z = -140 - Math.random() * 50;
+            mesh.position.x = (Math.random() - 0.5) * 14;
           }
         }
-        
-        // Recycle
-        if (mesh.position.z > 5) {
-          mesh.position.z = -100 - Math.random() * 50;
-          mesh.position.x = (Math.random() - 0.5) * 16;
+
+        // Recycle if missed past player
+        if (mesh.position.z > 8) {
+          mesh.position.z = -140 - Math.random() * 50;
+          mesh.position.x = (Math.random() - 0.5) * 14;
         }
       });
     }
 
-    if (collectibleGroup.current) {
-      collectibleGroup.current.children.forEach((mesh) => {
+    // Glowing Speed Rings movement & collection
+    if (ringGroup.current) {
+      ringGroup.current.children.forEach((mesh) => {
+        const prevZ = mesh.position.z;
         mesh.position.z += moveZ;
-        mesh.rotation.z += delta * 3;
+        mesh.rotation.z += clampedDelta * 2.5;
 
-        // Collision check
-        if (mesh.position.z > -1 && mesh.position.z < 1) {
-          if (Math.abs(mesh.position.x - gameRefs.shipX) < 1.5) {
-            incScore();
-            // Instantly recycle upon collection
-            mesh.position.z = -100 - Math.random() * 50;
-            mesh.position.x = (Math.random() - 0.5) * 16;
+        // Continuous collision check
+        if ((mesh.position.z >= -1.5 && mesh.position.z <= 1.5) || (prevZ < 0 && mesh.position.z >= 0)) {
+          if (Math.abs(mesh.position.x - gameRefs.shipX) < 1.6) {
+            collectRing();
+            soundFX.playCollect(isMuted);
+            // Recycle ring
+            mesh.position.z = -130 - Math.random() * 50;
+            mesh.position.x = (Math.random() - 0.5) * 14;
           }
         }
-        
-        // Recycle if missed
-        if (mesh.position.z > 5) {
-          mesh.position.z = -100 - Math.random() * 50;
-          mesh.position.x = (Math.random() - 0.5) * 16;
+
+        if (mesh.position.z > 8) {
+          mesh.position.z = -130 - Math.random() * 50;
+          mesh.position.x = (Math.random() - 0.5) * 14;
+        }
+      });
+    }
+
+    // Speed Boost Chevrons
+    if (boostPadGroup.current) {
+      boostPadGroup.current.children.forEach((mesh) => {
+        const prevZ = mesh.position.z;
+        mesh.position.z += moveZ;
+
+        if ((mesh.position.z >= -1.5 && mesh.position.z <= 1.5) || (prevZ < 0 && mesh.position.z >= 0)) {
+          if (Math.abs(mesh.position.x - gameRefs.shipX) < 1.5) {
+            activatePowerup('boost');
+            incScore(50);
+            soundFX.playBoost(isMuted);
+            mesh.position.z = -150 - Math.random() * 60;
+            mesh.position.x = (Math.random() - 0.5) * 12;
+          }
+        }
+
+        if (mesh.position.z > 8) {
+          mesh.position.z = -150 - Math.random() * 60;
+          mesh.position.x = (Math.random() - 0.5) * 12;
         }
       });
     }
@@ -222,65 +704,77 @@ function World() {
     // Powerups movement
     if (powerupGroup.current) {
       powerupGroup.current.children.forEach((mesh) => {
+        const prevZ = mesh.position.z;
         mesh.position.z += moveZ;
-        mesh.rotation.x += delta;
-        mesh.rotation.y += delta;
+        mesh.rotation.x += clampedDelta * 1.5;
+        mesh.rotation.y += clampedDelta * 1.5;
 
-        if (mesh.position.z > -1 && mesh.position.z < 1) {
-          if (Math.abs(mesh.position.x - gameRefs.shipX) < 1.5) {
-            activatePowerup(mesh.userData.type);
-            mesh.position.z = -200 - Math.random() * 300;
-            mesh.position.x = (Math.random() - 0.5) * 16;
+        if ((mesh.position.z >= -1.5 && mesh.position.z <= 1.5) || (prevZ < 0 && mesh.position.z >= 0)) {
+          if (Math.abs(mesh.position.x - gameRefs.shipX) < 1.6) {
+            const pType = mesh.userData.type;
+            activatePowerup(pType);
+            if (pType === 'shield') soundFX.playShield(isMuted);
+            else if (pType === 'boost') soundFX.playBoost(isMuted);
+            else soundFX.playCollect(isMuted);
+
+            mesh.position.z = -200 - Math.random() * 250;
+            mesh.position.x = (Math.random() - 0.5) * 14;
             mesh.userData.type = ['shield', 'weapon', 'boost'][Math.floor(Math.random() * 3)];
             const mat = (mesh as THREE.Mesh).material as THREE.MeshStandardMaterial;
-            mat.color.set(mesh.userData.type === 'shield' ? '#0088ff' : mesh.userData.type === 'weapon' ? '#ff00ff' : '#ffff00');
-            mat.emissive.set(mesh.userData.type === 'shield' ? '#0088ff' : mesh.userData.type === 'weapon' ? '#ff00ff' : '#ffff00');
+            const col = mesh.userData.type === 'shield' ? '#0088ff' : mesh.userData.type === 'weapon' ? '#ff00ff' : '#ffaa00';
+            mat.color.set(col);
+            mat.emissive.set(col);
           }
         }
-        if (mesh.position.z > 5) {
-          mesh.position.z = -200 - Math.random() * 300;
-          mesh.position.x = (Math.random() - 0.5) * 16;
+        if (mesh.position.z > 8) {
+          mesh.position.z = -200 - Math.random() * 250;
+          mesh.position.x = (Math.random() - 0.5) * 14;
         }
       });
     }
 
-    // Weapon shooting
-    if (isWeaponActive && now - lastShotTime.current > 150) {
+    // Dual Plasma Blaster shooting
+    if (isWeaponActive && now - lastShotTime.current > 140) {
       lastShotTime.current = now;
+      soundFX.playLaser(isMuted);
       if (lasersGroup.current) {
-        const laser = lasersGroup.current.children.find(l => !l.userData.active);
-        if (laser) {
-          laser.userData.active = true;
-          laser.position.set(gameRefs.shipX, -1.0, -1);
-          laser.visible = true;
+        const laser1 = lasersGroup.current.children.find((l) => !l.userData.active);
+        if (laser1) {
+          laser1.userData.active = true;
+          laser1.position.set(gameRefs.shipX - 0.75, -1.0, -1);
+          laser1.visible = true;
+        }
+        const laser2 = lasersGroup.current.children.find((l) => !l.userData.active && l !== laser1);
+        if (laser2) {
+          laser2.userData.active = true;
+          laser2.position.set(gameRefs.shipX + 0.75, -1.0, -1);
+          laser2.visible = true;
         }
       }
     }
 
-    // Update lasers
+    // Update laser beams with swept hit check
     if (lasersGroup.current) {
-      lasersGroup.current.children.forEach(laser => {
+      lasersGroup.current.children.forEach((laser) => {
         if (laser.userData.active) {
-          laser.position.z -= delta * 150; // fast forward
-          
-          // Check collision with obstacles
+          laser.position.z -= clampedDelta * 160;
+
+          // Check hit against obstacles
           if (obstacleGroup.current) {
-            obstacleGroup.current.children.forEach(obs => {
-              if (obs.position.z < 10 && obs.position.z > laser.position.z - 3 && obs.position.z < laser.position.z + 3) {
-                if (Math.abs(obs.position.x - laser.position.x) < 1.5) {
-                  // Destroy obstacle
-                  obs.position.z = -100 - Math.random() * 50;
-                  obs.position.x = (Math.random() - 0.5) * 16;
-                  // Deactivate laser
+            obstacleGroup.current.children.forEach((obs) => {
+              if (obs.position.z < 10 && Math.abs(obs.position.z - laser.position.z) < 4.0) {
+                if (Math.abs(obs.position.x - laser.position.x) < 1.6) {
+                  obs.position.z = -130 - Math.random() * 50;
+                  obs.position.x = (Math.random() - 0.5) * 15;
                   laser.userData.active = false;
                   laser.visible = false;
-                  useGameStore.getState().incScore();
+                  incScore(50);
                 }
               }
             });
           }
 
-          if (laser.position.z < -100) {
+          if (laser.position.z < -120) {
             laser.userData.active = false;
             laser.visible = false;
           }
@@ -289,355 +783,839 @@ function World() {
     }
   });
 
-  // Reset positions when game restarts
+  // Reset positions on restart
   useEffect(() => {
     if (status === 'playing') {
       if (obstacleGroup.current) {
-        obstacleGroup.current.children.forEach((mesh) => {
-          mesh.position.z = -Math.random() * 120 - 20;
-          mesh.position.x = (Math.random() - 0.5) * 16;
+        obstacleGroup.current.children.forEach((mesh, i) => {
+          mesh.position.z = -30 - i * (130 / obstacleCount) - Math.random() * 12;
+          mesh.position.x = ((i % 5) - 2) * 2.8 + (Math.random() - 0.5) * 1.2;
         });
       }
-      if (collectibleGroup.current) {
-        collectibleGroup.current.children.forEach((mesh) => {
-          mesh.position.z = -Math.random() * 120 - 10;
-          mesh.position.x = (Math.random() - 0.5) * 16;
+      if (ringGroup.current) {
+        ringGroup.current.children.forEach((mesh, i) => {
+          mesh.position.z = -20 - i * 16 - Math.random() * 10;
+          mesh.position.x = ((i % 4) - 1.5) * 3.2 + (Math.random() - 0.5) * 1.0;
         });
       }
-      if (powerupGroup.current) {
-        powerupGroup.current.children.forEach((mesh) => {
-          mesh.position.z = -100 - Math.random() * 300;
-          mesh.position.x = (Math.random() - 0.5) * 16;
-        });
-      }
-      if (lasersGroup.current) {
-        lasersGroup.current.children.forEach(laser => {
-          laser.userData.active = false;
-          laser.visible = false;
+      if (boostPadGroup.current) {
+        boostPadGroup.current.children.forEach((mesh, i) => {
+          mesh.position.z = -35 - i * 28 - Math.random() * 15;
+          mesh.position.x = ((i % 3) - 1) * 4.2 + (Math.random() - 0.5) * 1.0;
         });
       }
     }
-  }, [status]);
+  }, [status, obstacleCount]);
 
   return (
     <>
+      {/* Obstacles: Glowing Cyber Hazard Crystals with shared geometry & material */}
       <group ref={obstacleGroup}>
         {obstacles.map((pos, i) => (
-          <mesh key={`obs-${i}`} position={[pos.x, pos.y, pos.z]}>
-            <boxGeometry args={[1.2, 1.2, 1.2]} />
-            <meshStandardMaterial color="#ff0055" emissive="#ff0055" emissiveIntensity={3} />
-          </mesh>
+          <mesh key={`obs-${i}`} geometry={obstacleGeom} material={obstacleMat} position={[pos.x, pos.y, pos.z]} />
         ))}
       </group>
-      <group ref={collectibleGroup}>
-        {collectibles.map((pos, i) => (
-          <mesh key={`col-${i}`} position={[pos.x, pos.y, pos.z]}>
-            <torusGeometry args={[0.5, 0.15, 8, 16]} />
-            <meshStandardMaterial color="#00ffcc" emissive="#00ffcc" emissiveIntensity={2} />
-          </mesh>
+
+      {/* Glowing Checkpoint / Speed Rings with shared geometry & material */}
+      <group ref={ringGroup}>
+        {rings.map((pos, i) => (
+          <mesh key={`ring-${i}`} geometry={ringGeom} material={ringMat} position={[pos.x, pos.y, pos.z]} />
         ))}
       </group>
+
+      {/* Speed Boost Chevrons on track with shared geometry & material */}
+      <group ref={boostPadGroup}>
+        {boostPads.map((pos, i) => (
+          <mesh key={`pad-${i}`} geometry={boostPadGeom} material={boostPadMat} position={[pos.x, pos.y, pos.z]} rotation={[-Math.PI / 2, 0, 0]} />
+        ))}
+      </group>
+
+      {/* Powerup Orbs */}
       <group ref={powerupGroup}>
         {powerups.map((p, i) => (
           <mesh key={`pow-${i}`} position={[p.x, p.y, p.z]} userData={{ type: p.type }}>
-            <octahedronGeometry args={[0.6]} />
-            <meshStandardMaterial 
-              color={p.type === 'shield' ? '#0088ff' : p.type === 'weapon' ? '#ff00ff' : '#ffff00'} 
-              emissive={p.type === 'shield' ? '#0088ff' : p.type === 'weapon' ? '#ff00ff' : '#ffff00'} 
-              emissiveIntensity={2} 
-              wireframe 
+            <icosahedronGeometry args={[0.7, 1]} />
+            <meshStandardMaterial
+              color={p.type === 'shield' ? '#0088ff' : p.type === 'weapon' ? '#ff00ff' : '#ffaa00'}
+              emissive={p.type === 'shield' ? '#0088ff' : p.type === 'weapon' ? '#ff00ff' : '#ffaa00'}
+              emissiveIntensity={3}
+              wireframe
             />
           </mesh>
         ))}
       </group>
+
+      {/* Laser projectiles with shared geometry & material */}
       <group ref={lasersGroup}>
         {Array.from({ length: 20 }).map((_, i) => (
-          <mesh key={`las-${i}`} visible={false} userData={{ active: false }} rotation={[Math.PI / 2, 0, 0]}>
-            <cylinderGeometry args={[0.1, 0.1, 2]} />
-            <meshBasicMaterial color="#ff00ff" />
-          </mesh>
+          <mesh
+            key={`las-${i}`}
+            geometry={laserGeom}
+            material={laserMat}
+            visible={false}
+            userData={{ active: false }}
+            rotation={[Math.PI / 2, 0, 0]}
+          />
         ))}
       </group>
     </>
   );
 }
 
-function MovingGrid() {
-  const gridRef = useRef<THREE.Group>(null);
-  const speed = useGameStore(s => s.speed);
-  const status = useGameStore(s => s.status);
+// Glowing Cosmic Neon Speedway Highway with side rails
+function NeonTrack() {
+  const status = useGameStore((s) => s.status);
+  const stripesGroupRef = useRef<THREE.Group>(null);
+  const beaconsGroupRef = useRef<THREE.Group>(null);
+
+  // Pre-calculated stripe positions spaced every 7m
+  const stripeZPositions = useMemo(() => {
+    const arr: number[] = [];
+    for (let z = 15; z > -180; z -= 7) {
+      arr.push(z);
+    }
+    return arr;
+  }, []);
+
+  // Pre-calculated side light beacons spaced every 20m
+  const beaconZPositions = useMemo(() => {
+    const arr: number[] = [];
+    for (let z = 15; z > -180; z -= 20) {
+      arr.push(z);
+    }
+    return arr;
+  }, []);
 
   useFrame((state, delta) => {
-    if (status !== 'playing' || !gridRef.current) return;
-    // Move grid towards camera to simulate speed, wrap around at 2
-    gridRef.current.position.z = (gridRef.current.position.z + speed * delta * 60) % 2;
+    if (status !== 'playing') return;
+    const clampedDelta = Math.min(delta, 0.033);
+    const currentSpeed = useGameStore.getState().speed;
+    const moveZ = currentSpeed * clampedDelta * 60;
+
+    // Smoothly scroll center lane stripes forward and wrap seamlessly
+    if (stripesGroupRef.current) {
+      stripesGroupRef.current.children.forEach((mesh) => {
+        mesh.position.z += moveZ;
+        if (mesh.position.z > 15) {
+          mesh.position.z -= 195;
+        }
+      });
+    }
+
+    // Smoothly scroll side light beacons forward and wrap seamlessly
+    if (beaconsGroupRef.current) {
+      beaconsGroupRef.current.children.forEach((mesh) => {
+        mesh.position.z += moveZ;
+        if (mesh.position.z > 15) {
+          mesh.position.z -= 195;
+        }
+      });
+    }
   });
 
   return (
-    <group ref={gridRef}>
-      <Grid
-        position={[0, -2, 0]}
-        args={[80, 120]}
-        cellSize={1}
-        cellThickness={1}
-        cellColor="#ff00ff"
-        sectionSize={5}
-        sectionThickness={1.5}
-        sectionColor="#aa00ff"
-        fadeDistance={80}
-        fadeStrength={1}
-      />
+    <group>
+      {/* STATIC HIGHWAY ROADWAY - Never jumps or pops! */}
+      {/* Dark reflective speedway tarmac surface extending comfortably beyond horizon */}
+      <mesh position={[0, -1.95, -75]} rotation={[-Math.PI / 2, 0, 0]}>
+        <planeGeometry args={[17.2, 230]} />
+        <meshStandardMaterial color="#050816" roughness={0.4} metalness={0.8} />
+      </mesh>
+
+      {/* Static Left Glowing Cyan Guardrail */}
+      <mesh position={[-8.6, -1.8, -75]}>
+        <boxGeometry args={[0.35, 0.35, 230]} />
+        <meshStandardMaterial color="#00f0ff" emissive="#00f0ff" emissiveIntensity={3} />
+      </mesh>
+
+      {/* Static Right Glowing Cyan Guardrail */}
+      <mesh position={[8.6, -1.8, -75]}>
+        <boxGeometry args={[0.35, 0.35, 230]} />
+        <meshStandardMaterial color="#00f0ff" emissive="#00f0ff" emissiveIntensity={3} />
+      </mesh>
+
+      {/* Inner Track Guideline Rails (Magenta) */}
+      <mesh position={[-4.5, -1.9, -75]}>
+        <boxGeometry args={[0.08, 0.04, 230]} />
+        <meshStandardMaterial color="#ff00aa" emissive="#ff00aa" emissiveIntensity={1.5} />
+      </mesh>
+      <mesh position={[4.5, -1.9, -75]}>
+        <boxGeometry args={[0.08, 0.04, 230]} />
+        <meshStandardMaterial color="#ff00aa" emissive="#ff00aa" emissiveIntensity={1.5} />
+      </mesh>
+
+      {/* SCROLLING CENTER LANE DASHES - Smooth Hypersonic Motion */}
+      <group ref={stripesGroupRef}>
+        {stripeZPositions.map((z, idx) => (
+          <group key={`stripe-${idx}`} position={[0, -1.89, z]}>
+            {/* Center Dashed White/Cyan Line */}
+            <mesh rotation={[-Math.PI / 2, 0, 0]}>
+              <planeGeometry args={[0.3, 3.2]} />
+              <meshStandardMaterial color="#ffffff" emissive="#00f0ff" emissiveIntensity={2.5} />
+            </mesh>
+            {/* Left Lane Accent Dot */}
+            <mesh position={[-4.5, 0, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+              <planeGeometry args={[0.15, 1.2]} />
+              <meshStandardMaterial color="#ff00aa" emissive="#ff00aa" emissiveIntensity={2} />
+            </mesh>
+            {/* Right Lane Accent Dot */}
+            <mesh position={[4.5, 0, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+              <planeGeometry args={[0.15, 1.2]} />
+              <meshStandardMaterial color="#ff00aa" emissive="#ff00aa" emissiveIntensity={2} />
+            </mesh>
+          </group>
+        ))}
+      </group>
+
+      {/* SCROLLING NEON PYLON BEACONS ALONG SIDES */}
+      <group ref={beaconsGroupRef}>
+        {beaconZPositions.map((z, idx) => (
+          <group key={`beacon-${idx}`}>
+            {/* Left Pylon Marker */}
+            <mesh position={[-8.8, -1.4, z]}>
+              <boxGeometry args={[0.2, 0.7, 0.2]} />
+              <meshStandardMaterial color="#ffaa00" emissive="#ffaa00" emissiveIntensity={3} />
+            </mesh>
+            {/* Right Pylon Marker */}
+            <mesh position={[8.8, -1.4, z]}>
+              <boxGeometry args={[0.2, 0.7, 0.2]} />
+              <meshStandardMaterial color="#ffaa00" emissive="#ffaa00" emissiveIntensity={3} />
+            </mesh>
+          </group>
+        ))}
+      </group>
+    </group>
+  );
+}
+
+// Celestial Backdrop with Majestic Purple Planet & Distant Space Elements
+function SpaceScenery() {
+  return (
+    <group>
+      {/* Giant Ringed Purple Planet (from screenshot) on the right */}
+      <group position={[35, 18, -110]}>
+        <mesh>
+          <sphereGeometry args={[16, 32, 32]} />
+          <meshStandardMaterial color="#4a0e78" emissive="#2d0850" emissiveIntensity={0.8} roughness={0.5} />
+        </mesh>
+        {/* Planetary Rings */}
+        <mesh rotation={[1.1, 0.4, 0]}>
+          <ringGeometry args={[20, 29, 48]} />
+          <meshStandardMaterial color="#9d4edd" emissive="#7b2cbf" emissiveIntensity={0.9} side={THREE.DoubleSide} transparent opacity={0.7} />
+        </mesh>
+      </group>
+
+      {/* Distant Futuristic Spires on the left */}
+      <group position={[-38, 12, -120]}>
+        <mesh position={[0, 0, 0]}>
+          <cylinderGeometry args={[1.5, 4, 25, 8]} />
+          <meshStandardMaterial color="#00f0ff" emissive="#00f0ff" emissiveIntensity={1.2} wireframe />
+        </mesh>
+        <mesh position={[8, -4, 5]}>
+          <cylinderGeometry args={[1, 3, 18, 8]} />
+          <meshStandardMaterial color="#ffaa00" emissive="#ffaa00" emissiveIntensity={1.2} wireframe />
+        </mesh>
+        <mesh position={[-6, -6, 8]} rotation={[Math.PI / 2, 0, 0]}>
+          <torusGeometry args={[8, 0.4, 8, 32]} />
+          <meshStandardMaterial color="#ff00aa" emissive="#ff00aa" emissiveIntensity={1.5} />
+        </mesh>
+      </group>
+    </group>
+  );
+}
+
+// Glowing 3D Finish Line Arch and Checkered Laser Gate
+function FinishLine3D() {
+  const targetDistance = useGameStore((s) => s.targetDistance);
+  const distance = useGameStore((s) => s.distance);
+  const status = useGameStore((s) => s.status);
+  const isCrossingFinish = useGameStore((s) => s.isCrossingFinish);
+  const isMuted = useGameStore((s) => s.isMuted);
+
+  const groupRef = useRef<THREE.Group>(null);
+  const alertPlayedRef = useRef(false);
+  const crossPlayedRef = useRef(false);
+
+  // Reset alert sound triggers when starting a new level or restart
+  useEffect(() => {
+    if (distance < 20) {
+      alertPlayedRef.current = false;
+      crossPlayedRef.current = false;
+    }
+  }, [distance]);
+
+  useFrame(() => {
+    if (status !== 'playing' || !groupRef.current) return;
+
+    // Remaining distance to finish line in meters
+    const remaining = targetDistance - distance;
+
+    // Trigger audio beep alert when finish line enters view
+    if (remaining <= 75 && remaining > 0 && !alertPlayedRef.current) {
+      alertPlayedRef.current = true;
+      soundFX.playFinishAlert(isMuted);
+    }
+
+    // Trigger crossing fanfare when passing
+    if ((remaining <= 0 || isCrossingFinish) && !crossPlayedRef.current) {
+      crossPlayedRef.current = true;
+      soundFX.playFinishCross(isMuted);
+    }
+
+    // Position the finish line arch along track
+    // Ship is at z = 0. When remaining = 0, arch is at z = 0!
+    // As remaining decreases, arch moves closer to the ship/camera
+    const targetZ = -remaining * 1.5;
+    groupRef.current.position.z = targetZ;
+
+    // Visible when within 220m and before going too far past behind camera
+    groupRef.current.visible = remaining <= 200 && targetZ < 40;
+  });
+
+  return (
+    <group ref={groupRef} position={[0, 0, -500]} visible={false}>
+      {/* Left Glowing Pylon */}
+      <mesh position={[-9, 2.5, 0]}>
+        <boxGeometry args={[1.2, 9, 1.2]} />
+        <meshStandardMaterial color="#00f0ff" emissive="#00f0ff" emissiveIntensity={3.5} roughness={0.1} />
+      </mesh>
+      {/* Left Beacon Halo */}
+      <mesh position={[-9, 6.8, 0]}>
+        <torusGeometry args={[1.1, 0.15, 12, 24]} />
+        <meshStandardMaterial color="#ff00aa" emissive="#ff00aa" emissiveIntensity={4} />
+      </mesh>
+
+      {/* Right Glowing Pylon */}
+      <mesh position={[9, 2.5, 0]}>
+        <boxGeometry args={[1.2, 9, 1.2]} />
+        <meshStandardMaterial color="#00f0ff" emissive="#00f0ff" emissiveIntensity={3.5} roughness={0.1} />
+      </mesh>
+      {/* Right Beacon Halo */}
+      <mesh position={[9, 6.8, 0]}>
+        <torusGeometry args={[1.1, 0.15, 12, 24]} />
+        <meshStandardMaterial color="#ff00aa" emissive="#ff00aa" emissiveIntensity={4} />
+      </mesh>
+
+      {/* Overhead Truss Arch Beam */}
+      <mesh position={[0, 7, 0]}>
+        <boxGeometry args={[19.2, 1.0, 1.2]} />
+        <meshStandardMaterial color="#00f0ff" emissive="#00f0ff" emissiveIntensity={3.5} roughness={0.1} />
+      </mesh>
+
+      {/* FINISH Signboard Halo Bar */}
+      <mesh position={[0, 7.8, 0]}>
+        <boxGeometry args={[8.5, 0.8, 0.3]} />
+        <meshStandardMaterial color="#ffffff" emissive="#ffffff" emissiveIntensity={4} />
+      </mesh>
+
+      {/* Checkered Neon Ribbons */}
+      <group position={[0, 7, 0.7]}>
+        {[-7, -5, -3, -1, 1, 3, 5, 7].map((xPos, idx) => (
+          <mesh key={`ribbon-${idx}`} position={[xPos, 0, 0]}>
+            <boxGeometry args={[1.6, 0.65, 0.1]} />
+            <meshStandardMaterial
+              color={idx % 2 === 0 ? '#00f0ff' : '#fbbf24'}
+              emissive={idx % 2 === 0 ? '#00f0ff' : '#fbbf24'}
+              emissiveIntensity={4}
+            />
+          </mesh>
+        ))}
+      </group>
+
+      {/* Radiant Laser Finish Line across the track ground */}
+      <mesh position={[0, -1.82, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+        <planeGeometry args={[17.5, 3]} />
+        <meshStandardMaterial
+          color="#34d399"
+          emissive="#34d399"
+          emissiveIntensity={4}
+          roughness={0.1}
+        />
+      </mesh>
+
+      {/* Checkered Finish Tarmac Pattern */}
+      <group position={[0, -1.8, 0]}>
+        {[-7, -5, -3, -1, 1, 3, 5, 7].map((xPos, idx) => (
+          <mesh key={`ground-chk-${idx}`} position={[xPos, 0, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+            <planeGeometry args={[1.8, 1.4]} />
+            <meshStandardMaterial
+              color={idx % 2 === 0 ? '#ffffff' : '#050510'}
+              emissive={idx % 2 === 0 ? '#ffffff' : '#000000'}
+              emissiveIntensity={idx % 2 === 0 ? 3.5 : 0}
+            />
+          </mesh>
+        ))}
+      </group>
+
+      {/* Translucent Energy Gateway Curtain */}
+      <mesh position={[0, 2.6, 0]}>
+        <planeGeometry args={[17, 8.5]} />
+        <meshBasicMaterial
+          color="#00f0ff"
+          transparent
+          opacity={0.28}
+          side={THREE.DoubleSide}
+        />
+      </mesh>
     </group>
   );
 }
 
 export default function Game3D() {
-  const status = useGameStore(s => s.status);
-  const score = useGameStore(s => s.score);
-  const reset = useGameStore(s => s.reset);
-  const setStatus = useGameStore(s => s.setStatus);
-  const startGame = useGameStore(s => s.startGame);
-  const health = useGameStore(s => s.health);
-  const isMuted = useGameStore(s => s.isMuted);
-  const toggleMute = useGameStore(s => s.toggleMute);
-  const shield = useGameStore(s => s.shield);
-  const weaponEndTime = useGameStore(s => s.weaponEndTime);
-  const boostEndTime = useGameStore(s => s.boostEndTime);
+  const status = useGameStore((s) => s.status);
+  const score = useGameStore((s) => s.score);
+  const highScore = useGameStore((s) => s.highScore);
+  const ringsCollected = useGameStore((s) => s.ringsCollected);
+  const speed = useGameStore((s) => s.speed);
+  const reset = useGameStore((s) => s.reset);
+  const setStatus = useGameStore((s) => s.setStatus);
+  const health = useGameStore((s) => s.health);
+  const maxHealth = useGameStore((s) => s.maxHealth);
+  const difficulty = useGameStore((s) => s.difficulty);
+  const currentLevel = useGameStore((s) => s.currentLevel);
+  const distance = useGameStore((s) => s.distance);
+  const targetDistance = useGameStore((s) => s.targetDistance);
+  const isCrossingFinish = useGameStore((s) => s.isCrossingFinish);
+  const isMuted = useGameStore((s) => s.isMuted);
+  const toggleMute = useGameStore((s) => s.toggleMute);
+  const shield = useGameStore((s) => s.shield);
+  const weaponEndTime = useGameStore((s) => s.weaponEndTime);
+  const boostEndTime = useGameStore((s) => s.boostEndTime);
+  const graphicsQuality = useGameStore((s) => s.graphicsQuality);
 
-  const [introStep, setIntroStep] = useState(0);
-  const audioRef = useRef<HTMLAudioElement>(null);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const keysPressed = useRef<{ left: boolean; right: boolean }>({ left: false, right: false });
 
+  // Touch drag steering for mobile devices without re-rendering React
+  const updateTouchPosition = (clientX: number) => {
+    if (!containerRef.current) return;
+    const rect = containerRef.current.getBoundingClientRect();
+    const normalizedX = ((clientX - rect.left) / rect.width) * 2 - 1; // -1 to 1
+    gameRefs.touchX = normalizedX * 7.5;
+    gameRefs.touchActive = true;
+  };
+
+  const handleTouchStart = (e: React.TouchEvent) => {
+    musicManager.unlock();
+    if (status !== 'playing') return;
+    if (e.touches.length > 0) {
+      updateTouchPosition(e.touches[0].clientX);
+    }
+  };
+
+  const handleTouchMove = (e: React.TouchEvent) => {
+    if (status !== 'playing') return;
+    if (e.touches.length > 0) {
+      updateTouchPosition(e.touches[0].clientX);
+    }
+  };
+
+  const handleTouchEnd = () => {
+    gameRefs.touchActive = false;
+  };
+
+  // Handle keyboard inputs
   useEffect(() => {
-    if (audioRef.current) {
-      audioRef.current.volume = 0.4;
-      if (status === 'playing' && !isMuted) {
-        audioRef.current.play().catch(e => console.log("Audio play failed:", e));
-      } else {
-        audioRef.current.pause();
+    const handleKeyDown = (e: KeyboardEvent) => {
+      musicManager.unlock();
+      if (e.code === 'ArrowLeft' || e.code === 'KeyA') {
+        keysPressed.current.left = true;
       }
+      if (e.code === 'ArrowRight' || e.code === 'KeyD') {
+        keysPressed.current.right = true;
+      }
+      if (e.code === 'KeyP' || e.code === 'Escape') {
+        if (status === 'playing') {
+          soundFX.playClick(isMuted);
+          setStatus('paused');
+          setIsSettingsOpen(true);
+        } else if (status === 'paused') {
+          soundFX.playClick(isMuted);
+          setStatus('playing');
+          setIsSettingsOpen(false);
+        }
+      }
+    };
+
+    const handleKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'ArrowLeft' || e.code === 'KeyA') {
+        keysPressed.current.left = false;
+      }
+      if (e.code === 'ArrowRight' || e.code === 'KeyD') {
+        keysPressed.current.right = false;
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('keyup', handleKeyUp);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keyup', handleKeyUp);
+    };
+  }, [status, isMuted, setStatus]);
+
+  // Audio BGM loop handling using dedicated zero-latency procedural synth engine
+  useEffect(() => {
+    if (isMuted) {
+      musicManager.stop();
+      return;
+    }
+
+    if (status === 'playing') {
+      musicManager.playTheme('game');
+    } else if (status === 'start') {
+      musicManager.playTheme('start');
+    } else if (status === 'difficulty' || status === 'levels') {
+      musicManager.playTheme('difficulty');
+    } else if (status === 'paused') {
+      musicManager.pause();
     }
   }, [status, isMuted]);
 
-  useEffect(() => {
-    if (status === 'intro') {
-      const t1 = setTimeout(() => setIntroStep(1), 2000);
-      const t2 = setTimeout(() => setStatus('menu'), 4000);
-      return () => { clearTimeout(t1); clearTimeout(t2); };
+  // Open settings/pause from top-right button
+  const handlePauseToggle = () => {
+    soundFX.playClick(isMuted);
+    if (status === 'playing') {
+      setStatus('paused');
+      setIsSettingsOpen(true);
+    } else if (status === 'paused') {
+      setStatus('playing');
+      setIsSettingsOpen(false);
     }
-  }, [status, setStatus]);
-
-  const handleExit = async () => {
-    window.close();
   };
 
+  // If status is 'start', render the requested Version 2 Start Screen directly!
+  if (status === 'start') {
+    return <StartScreen />;
+  }
+
+  // Difficulty selection screen
+  if (status === 'difficulty') {
+    return <DifficultySelectScreen />;
+  }
+
+  // Level selection screen
+  if (status === 'levels') {
+    return <LevelSelectScreen />;
+  }
+
+  const levelCfg = LEVEL_CONFIGS[currentLevel - 1] || LEVEL_CONFIGS[0];
+  const progressPercent = Math.min(100, Math.max(0, (distance / targetDistance) * 100));
+
   return (
-    <div className="relative w-full h-screen bg-[#050510] overflow-hidden font-sans">
-      {/* HUD */}
-      {status === 'playing' && (
-        <div className="absolute top-6 left-6 right-6 z-10 pointer-events-none flex justify-between items-start">
-          <div className="flex flex-col gap-2">
-            <div className="text-4xl font-black text-transparent bg-clip-text bg-gradient-to-r from-cyan-400 to-blue-500 drop-shadow-[0_0_10px_rgba(0,255,255,0.8)]">
-              SCORE: {score}
+    <div
+      ref={containerRef}
+      id="game-container"
+      onTouchStart={handleTouchStart}
+      onTouchMove={handleTouchMove}
+      onTouchEnd={handleTouchEnd}
+      onTouchCancel={handleTouchEnd}
+      className="relative w-full h-screen bg-[#050510] overflow-hidden select-none font-sans touch-none"
+    >
+      {/* HUD during gameplay */}
+      <div className="absolute top-3 sm:top-5 left-3 sm:left-6 right-3 sm:right-6 z-20 pointer-events-none flex justify-between items-start">
+        {/* Left Stats: Score, High Score, Rings & Powerups */}
+        <div className="flex flex-col gap-1.5 pointer-events-auto">
+          <div
+            className="text-2xl sm:text-4xl font-black italic tracking-wider text-transparent bg-clip-text bg-gradient-to-r from-cyan-300 via-sky-100 to-cyan-400 drop-shadow-[0_0_15px_rgba(0,240,255,0.9)]"
+            style={{ fontFamily: 'var(--font-orbitron)' }}
+          >
+            SCORE: {score}
+          </div>
+
+          <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5 px-2.5 py-1 bg-black/60 backdrop-blur-md rounded-lg border border-cyan-500/30 text-xs font-bold text-gray-300">
+              <Trophy size={13} className="text-amber-400" />
+              <span>BEST:</span>
+              <span className="text-amber-300 font-black">{highScore}</span>
             </div>
-            <div className="flex flex-col items-start gap-2 mt-2 pointer-events-none">
-              {shield && (
-                <div className="px-4 py-1 bg-blue-500/20 border border-blue-400 text-blue-400 rounded-full font-bold text-sm shadow-[0_0_10px_rgba(0,136,255,0.5)]">
-                  SHIELD ACTIVE
-                </div>
-              )}
-              <PowerupTimer type="weapon" endTime={weaponEndTime} />
-              <PowerupTimer type="boost" endTime={boostEndTime} />
+
+            <div className="flex items-center gap-1.5 px-2.5 py-1 bg-black/60 backdrop-blur-md rounded-lg border border-fuchsia-500/30 text-xs font-bold text-gray-300">
+              <Disc size={13} className="text-fuchsia-400" />
+              <span>RINGS:</span>
+              <span className="text-fuchsia-300 font-black">{ringsCollected}</span>
+            </div>
+
+            <div className="flex items-center gap-1.5 px-2.5 py-1 bg-black/60 backdrop-blur-md rounded-lg border border-emerald-500/30 text-xs font-bold text-gray-300">
+              <Zap size={13} className="text-emerald-400" />
+              <span>SPEED:</span>
+              <span className="text-emerald-300 font-black">
+                {boostEndTime > Date.now() ? (
+                  <span className="text-amber-300 font-black animate-pulse">{(speed * 1.8).toFixed(2)}x</span>
+                ) : (
+                  `${speed.toFixed(2)}x`
+                )}
+              </span>
             </div>
           </div>
-          <div className="flex flex-col items-end gap-4 pointer-events-auto">
-            <div className="flex gap-2">
-              {[...Array(4)].map((_, i) => (
-                <div
-                  key={i}
-                  className={`w-10 h-4 rounded-sm border-2 transition-all duration-300 ${
-                    i < health
-                      ? 'bg-green-500 border-green-300 shadow-[0_0_15px_rgba(0,255,0,0.8)]'
-                      : 'bg-transparent border-green-900/50'
-                  }`}
-                />
-              ))}
+
+          {/* Active Powerups list */}
+          <div className="flex flex-col items-start gap-1.5 mt-0.5 pointer-events-none">
+            {shield && (
+              <div className="px-3 py-0.5 bg-blue-500/30 border border-blue-400 text-blue-300 rounded-lg font-black text-[11px] shadow-[0_0_12px_rgba(0,136,255,0.6)] animate-pulse">
+                SHIELD ACTIVE
+              </div>
+            )}
+            <PowerupTimer type="weapon" endTime={weaponEndTime} />
+            <PowerupTimer type="boost" endTime={boostEndTime} />
+          </div>
+        </div>
+
+        {/* Center: Mission Progress Bar & Finish Line Distance */}
+        <div className="flex flex-col items-center gap-1 bg-black/65 backdrop-blur-md px-3 sm:px-4 py-1.5 sm:py-2 rounded-2xl border border-cyan-500/30 shadow-[0_0_15px_rgba(0,240,255,0.2)] pointer-events-auto">
+          <div
+            className="flex items-center gap-1.5 sm:gap-2 text-[10px] sm:text-xs font-black tracking-wider uppercase text-cyan-300"
+            style={{ fontFamily: 'var(--font-orbitron)' }}
+          >
+            <Flag size={12} className="text-cyan-400 shrink-0" />
+            <span className="hidden sm:inline">LVL {currentLevel}:</span>
+            <span className="text-white drop-shadow-[0_0_6px_rgba(0,240,255,0.8)] truncate max-w-[80px] sm:max-w-none">
+              {levelCfg.title}
+            </span>
+            <span className="text-gray-300 text-[10px] sm:text-[11px] font-sans font-bold">
+              {Math.floor(distance)}m / {targetDistance}m
+            </span>
+          </div>
+
+          <div className="w-28 sm:w-48 h-2 bg-black/80 rounded-full border border-cyan-500/40 overflow-hidden p-0.5 shadow-[0_0_8px_rgba(0,240,255,0.2)]">
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-cyan-400 via-sky-300 to-fuchsia-400 transition-all duration-150 shadow-[0_0_8px_#00f0ff]"
+              style={{ width: `${progressPercent}%` }}
+            />
+          </div>
+        </div>
+
+        {/* Right Stats: Hearts Rack, Settings, Sound & Pause [ || ] */}
+        <div className="flex items-center gap-2 sm:gap-3 pointer-events-auto">
+          {/* Glowing Hearts Rack for Lives (6 easy, 5 med, 4 hard, 3 extreme) */}
+          <div className="flex items-center gap-1 sm:gap-1.5 bg-black/60 backdrop-blur-md px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-2xl border border-cyan-500/30 shadow-[0_0_15px_rgba(0,240,255,0.2)]">
+            <span className="text-[10px] font-bold text-gray-400 uppercase tracking-widest hidden lg:inline mr-1">
+              LIVES:
+            </span>
+            <div className="flex items-center gap-1 sm:gap-1.5">
+              {Array.from({ length: maxHealth }).map((_, i) => {
+                const isAlive = i < health;
+                return (
+                  <div key={i} className="relative transition-all duration-300">
+                    <Heart
+                      size={18}
+                      className={`transition-all duration-300 ${
+                        isAlive
+                          ? difficulty === 'easy'
+                            ? 'text-emerald-400 fill-emerald-400 drop-shadow-[0_0_8px_#34d399] animate-pulse'
+                            : difficulty === 'medium'
+                            ? 'text-cyan-400 fill-cyan-400 drop-shadow-[0_0_8px_#00f0ff] animate-pulse'
+                            : difficulty === 'hard'
+                            ? 'text-amber-400 fill-amber-400 drop-shadow-[0_0_8px_#fbbf24] animate-pulse'
+                            : 'text-red-500 fill-red-500 drop-shadow-[0_0_8px_#ef4444] animate-pulse'
+                          : 'text-gray-700 fill-transparent opacity-35'
+                      }`}
+                    />
+                  </div>
+                );
+              })}
             </div>
-            <button
-              onClick={toggleMute}
-              className="p-2 bg-black/50 border border-cyan-500/50 rounded-full text-cyan-400 hover:bg-cyan-500/20 hover:text-white transition-all duration-300 shadow-[0_0_10px_rgba(0,255,255,0.3)]"
-            >
-              {isMuted ? <VolumeX size={24} /> : <Volume2 size={24} />}
-            </button>
+          </div>
+
+          {/* Quick Settings Icon */}
+          <button
+            id="hud-settings-btn"
+            onClick={() => {
+              soundFX.playClick(isMuted);
+              setIsSettingsOpen(true);
+            }}
+            className="p-2 sm:p-2.5 rounded-xl bg-black/60 backdrop-blur-md border border-cyan-500/40 text-cyan-400 hover:text-white transition-all shadow-[0_0_10px_rgba(0,255,255,0.2)] cursor-pointer"
+            title="Graphics & Controls Settings"
+          >
+            <Settings size={18} />
+          </button>
+
+          {/* Sound Quick Toggle */}
+          <button
+            id="hud-sound-toggle"
+            onClick={() => {
+              soundFX.playClick(!isMuted);
+              toggleMute();
+            }}
+            className="p-2 sm:p-2.5 rounded-xl bg-black/60 backdrop-blur-md border border-cyan-500/40 text-cyan-400 hover:text-white transition-all shadow-[0_0_10px_rgba(0,255,255,0.2)]"
+            title={isMuted ? 'Unmute' : 'Mute'}
+          >
+            {isMuted ? <VolumeX size={18} className="text-red-400" /> : <Volume2 size={18} />}
+          </button>
+
+          {/* Top-Right Neon Pause Button [ || ] */}
+          <button
+            id="hud-pause-button"
+            onClick={handlePauseToggle}
+            className="group flex items-center justify-center w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-cyan-950/40 backdrop-blur-md border-2 border-cyan-400 shadow-[0_0_15px_rgba(0,240,255,0.8),inset_0_0_8px_rgba(0,240,255,0.4)] hover:shadow-[0_0_25px_rgba(0,240,255,1)] hover:border-white transition-all duration-300 active:scale-95 cursor-pointer"
+            title="Pause Game"
+          >
+            <div className="flex items-center gap-1">
+              <span className="w-1 sm:w-1.5 h-3.5 sm:h-4 rounded-sm bg-cyan-300 shadow-[0_0_6px_#00f0ff] group-hover:bg-white" />
+              <span className="w-1 sm:w-1.5 h-3.5 sm:h-4 rounded-sm bg-cyan-300 shadow-[0_0_6px_#00f0ff] group-hover:bg-white" />
+            </div>
+          </button>
+        </div>
+      </div>
+
+      {/* Approaching Finish Line Banner (Within 80m) */}
+      {targetDistance - distance <= 80 && targetDistance - distance > 0 && (
+        <div className="absolute top-20 left-1/2 -translate-x-1/2 z-30 pointer-events-none flex items-center gap-2 px-4 sm:px-6 py-2 rounded-full bg-black/80 backdrop-blur-md border-2 border-cyan-400 shadow-[0_0_30px_rgba(0,240,255,0.7)] animate-pulse">
+          <Flag size={16} className="text-cyan-300 animate-bounce" />
+          <span className="text-xs sm:text-sm font-black tracking-widest text-white uppercase whitespace-nowrap" style={{ fontFamily: 'var(--font-orbitron)' }}>
+            FINISH LINE APPROACHING: <span className="text-cyan-300">{Math.max(0, Math.ceil(targetDistance - distance))}M</span>
+          </span>
+        </div>
+      )}
+
+      {/* Crossing Finish Line Banner */}
+      {isCrossingFinish && (
+        <div className="absolute top-24 left-1/2 -translate-x-1/2 z-30 pointer-events-none flex flex-col items-center gap-1 px-6 py-3 rounded-2xl bg-black/85 backdrop-blur-md border-2 border-emerald-400 shadow-[0_0_50px_rgba(52,211,153,0.9)] animate-in zoom-in duration-200">
+          <div className="flex items-center gap-2 text-sm sm:text-base font-black tracking-widest text-emerald-300 uppercase whitespace-nowrap" style={{ fontFamily: 'var(--font-orbitron)' }}>
+            <Sparkles size={18} className="text-amber-300 animate-spin" />
+            FINISH LINE CROSSED!
+            <Sparkles size={18} className="text-amber-300 animate-spin" />
+          </div>
+          <div className="text-[11px] text-white/90 font-sans tracking-wide">
+            Level {currentLevel} complete • Calculating mission rewards...
           </div>
         </div>
       )}
 
-      <audio ref={audioRef} src="https://cdn.pixabay.com/audio/2022/01/18/audio_d0a13f69d2.mp3" loop />
 
-      {/* Intro Sequence */}
-      <AnimatePresence>
-        {status === 'intro' && (
-          <motion.div 
-            className="absolute inset-0 z-50 flex items-center justify-center bg-[#050510]"
-            exit={{ opacity: 0 }}
-            transition={{ duration: 1 }}
-          >
-            <AnimatePresence mode="wait">
-              {introStep === 0 && (
-                <motion.h1
-                  key="step1"
-                  initial={{ opacity: 0, scale: 0.9 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  exit={{ opacity: 0, scale: 1.1 }}
-                  transition={{ duration: 0.5 }}
-                  className="text-5xl md:text-7xl font-black text-transparent bg-clip-text bg-gradient-to-r from-cyan-400 to-blue-500 drop-shadow-[0_0_20px_rgba(0,255,255,0.8)] tracking-widest uppercase text-center"
-                >
-                  Dare to race
-                </motion.h1>
-              )}
-              {introStep === 1 && (
-                <motion.h1
-                  key="step2"
-                  initial={{ opacity: 0, scale: 0.9 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  exit={{ opacity: 0, scale: 1.1 }}
-                  transition={{ duration: 0.5 }}
-                  className="text-4xl md:text-6xl font-black text-transparent bg-clip-text bg-gradient-to-r from-pink-500 to-purple-500 drop-shadow-[0_0_20px_rgba(255,0,255,0.8)] tracking-widest text-center"
-                >
-                  By Nirbhay
-                </motion.h1>
-              )}
-            </AnimatePresence>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {/* Main Menu Screen */}
-      <AnimatePresence>
-        {status === 'menu' && (
-          <motion.div 
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="absolute inset-0 z-20 flex items-center justify-center bg-black/60 backdrop-blur-sm"
-          >
-            <div className="text-center p-8 rounded-3xl border border-cyan-500/30 bg-black/40 shadow-[0_0_50px_rgba(0,255,255,0.2)]">
-              <h1 className="text-7xl font-black text-transparent bg-clip-text bg-gradient-to-r from-pink-500 to-purple-500 drop-shadow-[0_0_20px_rgba(255,0,255,0.8)] mb-12 tracking-tighter">
-                NEON RIDER
-              </h1>
-              <div className="flex flex-col items-center gap-6">
-                <button
-                  onClick={() => setStatus('difficulty')}
-                  className="w-64 px-8 py-4 bg-cyan-500/20 border-2 border-cyan-400 text-cyan-400 font-bold text-2xl rounded-xl hover:bg-cyan-400 hover:text-black transition-all duration-300 shadow-[0_0_20px_rgba(0,255,255,0.5)] hover:shadow-[0_0_40px_rgba(0,255,255,0.8)] hover:scale-105 active:scale-95"
-                >
-                  PLAY
-                </button>
-                <button
-                  onClick={handleExit}
-                  className="w-64 px-8 py-4 bg-red-500/20 border-2 border-red-400 text-red-400 font-bold text-2xl rounded-xl hover:bg-red-400 hover:text-black transition-all duration-300 shadow-[0_0_20px_rgba(255,0,0,0.5)] hover:shadow-[0_0_40px_rgba(255,0,0,0.8)] hover:scale-105 active:scale-95"
-                >
-                  EXIT
-                </button>
-              </div>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {/* Difficulty Selection Screen */}
-      <AnimatePresence>
-        {status === 'difficulty' && (
-          <motion.div 
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="absolute inset-0 z-20 flex items-center justify-center bg-black/60 backdrop-blur-sm"
-          >
-            <div className="text-center p-8 rounded-3xl border border-cyan-500/30 bg-black/40 shadow-[0_0_50px_rgba(0,255,255,0.2)]">
-              <h2 className="text-5xl font-black text-transparent bg-clip-text bg-gradient-to-r from-cyan-400 to-blue-500 drop-shadow-[0_0_15px_rgba(0,255,255,0.8)] mb-6 tracking-tighter">
-                SELECT DIFFICULTY
-              </h2>
-              <p className="text-cyan-300 text-xl mb-4 font-medium">
-                Drag or move mouse to steer.<br/>
-                Collect <span className="text-cyan-400 font-bold">Rings</span>, avoid <span className="text-pink-500 font-bold">Red Cubes</span>!
-              </p>
-              <div className="flex flex-wrap justify-center gap-4 mt-8">
-                <button
-                  onClick={() => startGame('easy')}
-                  className="px-6 py-3 bg-green-500/20 border-2 border-green-400 text-green-400 font-bold text-xl rounded-xl hover:bg-green-400 hover:text-black transition-all duration-300 shadow-[0_0_15px_rgba(0,255,0,0.5)] hover:shadow-[0_0_30px_rgba(0,255,0,0.8)] hover:scale-105 active:scale-95"
-                >
-                  EASY
-                </button>
-                <button
-                  onClick={() => startGame('medium')}
-                  className="px-6 py-3 bg-yellow-500/20 border-2 border-yellow-400 text-yellow-400 font-bold text-xl rounded-xl hover:bg-yellow-400 hover:text-black transition-all duration-300 shadow-[0_0_15px_rgba(255,255,0,0.5)] hover:shadow-[0_0_30px_rgba(255,255,0,0.8)] hover:scale-105 active:scale-95"
-                >
-                  MEDIUM
-                </button>
-                <button
-                  onClick={() => startGame('hard')}
-                  className="px-6 py-3 bg-orange-500/20 border-2 border-orange-400 text-orange-400 font-bold text-xl rounded-xl hover:bg-orange-400 hover:text-black transition-all duration-300 shadow-[0_0_15px_rgba(255,165,0,0.5)] hover:shadow-[0_0_30px_rgba(255,165,0,0.8)] hover:scale-105 active:scale-95"
-                >
-                  HARD
-                </button>
-                <button
-                  onClick={() => startGame('extreme')}
-                  className="px-6 py-3 bg-red-500/20 border-2 border-red-400 text-red-400 font-bold text-xl rounded-xl hover:bg-red-400 hover:text-black transition-all duration-300 shadow-[0_0_15px_rgba(255,0,0,0.5)] hover:shadow-[0_0_30px_rgba(255,0,0,0.8)] hover:scale-105 active:scale-95"
-                >
-                  EXTREME
-                </button>
-              </div>
-              <button
-                onClick={() => setStatus('menu')}
-                className="mt-8 px-6 py-2 bg-gray-500/20 border-2 border-gray-400 text-gray-400 font-bold text-lg rounded-xl hover:bg-gray-400 hover:text-black transition-all duration-300"
-              >
-                BACK
-              </button>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {/* Level Complete Celebration Modal */}
+      <LevelCompleteModal />
 
       {/* Game Over Screen */}
       {status === 'gameover' && (
-        <div className="absolute inset-0 z-20 flex items-center justify-center bg-red-900/40 backdrop-blur-md">
-          <div className="text-center p-8 rounded-3xl border border-red-500/30 bg-black/60 shadow-[0_0_50px_rgba(255,0,0,0.3)] animate-in zoom-in duration-300">
-            <h1 className="text-7xl font-black text-red-500 drop-shadow-[0_0_20px_rgba(255,0,0,0.8)] mb-2 tracking-tighter">
+        <div
+          id="gameover-overlay"
+          className="absolute inset-0 z-40 flex items-center justify-center bg-black/80 backdrop-blur-md p-4 animate-in zoom-in-95 duration-200"
+          style={{ fontFamily: 'var(--font-orbitron)' }}
+        >
+          <div className="text-center p-6 sm:p-8 rounded-3xl border-2 border-red-500/60 bg-[#0c0514]/90 shadow-[0_0_60px_rgba(255,0,80,0.4)] max-w-md w-full">
+            <h2 className="text-4xl sm:text-5xl font-black italic tracking-wider text-transparent bg-clip-text bg-gradient-to-r from-red-500 via-pink-500 to-amber-400 drop-shadow-[0_0_25px_rgba(255,0,80,0.9)] mb-1">
               CRASHED!
-            </h1>
-            <p className="text-white text-3xl mb-4 font-bold">Final Score: <span className="text-cyan-400">{score}</span></p>
-            <div className="flex flex-wrap justify-center gap-4 mt-8">
+            </h2>
+            <div className="text-xs text-red-300/80 font-sans tracking-wide uppercase mb-2">
+              Level {currentLevel} • {difficulty.toUpperCase()} MODE
+            </div>
+            <div className="w-24 h-0.5 bg-gradient-to-r from-transparent via-red-400 to-transparent mx-auto mb-5" />
+
+            <div className="bg-black/50 p-4 rounded-xl border border-red-500/30 mb-5 flex flex-col gap-2">
+              <div className="text-xs text-gray-400 uppercase tracking-widest font-sans">Flight Result</div>
+              <div className="text-3xl font-black text-white">
+                Score: <span className="text-cyan-400">{score}</span>
+              </div>
+              <div className="text-xs font-bold text-amber-300 flex items-center justify-center gap-2">
+                <Trophy size={14} /> Best Record: {highScore}
+              </div>
+              <div className="text-xs text-fuchsia-300 flex items-center justify-center gap-2">
+                <Disc size={14} /> Rings Grabbed: {ringsCollected}
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-2.5">
               <button
-                onClick={reset}
-                className="px-8 py-4 bg-red-500/20 border-2 border-red-400 text-red-400 font-bold text-xl rounded-xl hover:bg-red-400 hover:text-black transition-all duration-300 shadow-[0_0_20px_rgba(255,0,0,0.5)] hover:shadow-[0_0_40px_rgba(255,0,0,0.8)] hover:scale-105 active:scale-95"
+                id="gameover-retry-btn"
+                onClick={() => {
+                  soundFX.playStart(isMuted);
+                  reset();
+                }}
+                className="w-full py-3 px-6 bg-red-500/20 border-2 border-red-400 text-red-300 font-black tracking-wider text-base rounded-xl hover:bg-red-500 hover:text-black transition-all shadow-[0_0_20px_rgba(255,0,0,0.5)] active:scale-95 cursor-pointer"
               >
-                TRY AGAIN
+                RETRY LEVEL {currentLevel}
               </button>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  id="gameover-levels-btn"
+                  onClick={() => {
+                    soundFX.playClick(isMuted);
+                    setStatus('levels');
+                  }}
+                  className="py-2.5 px-3 bg-cyan-500/20 border border-cyan-400 text-cyan-300 font-bold tracking-wider text-xs rounded-xl hover:bg-cyan-400 hover:text-black transition-all shadow-[0_0_12px_rgba(0,240,255,0.3)] active:scale-95 cursor-pointer"
+                >
+                  SELECT MISSION
+                </button>
+
+                <button
+                  id="gameover-diff-btn"
+                  onClick={() => {
+                    soundFX.playClick(isMuted);
+                    setStatus('difficulty');
+                  }}
+                  className="py-2.5 px-3 bg-amber-500/20 border border-amber-400 text-amber-300 font-bold tracking-wider text-xs rounded-xl hover:bg-amber-400 hover:text-black transition-all shadow-[0_0_12px_rgba(251,191,36,0.3)] active:scale-95 cursor-pointer"
+                >
+                  DIFFICULTY
+                </button>
+              </div>
+
               <button
-                onClick={() => setStatus('menu')}
-                className="px-8 py-4 bg-cyan-500/20 border-2 border-cyan-400 text-cyan-400 font-bold text-xl rounded-xl hover:bg-cyan-400 hover:text-black transition-all duration-300 shadow-[0_0_20px_rgba(0,255,255,0.5)] hover:shadow-[0_0_40px_rgba(0,255,255,0.8)] hover:scale-105 active:scale-95"
+                id="gameover-menu-btn"
+                onClick={() => {
+                  soundFX.playClick(isMuted);
+                  setStatus('start');
+                }}
+                className="w-full py-2 px-4 bg-transparent border border-white/20 text-gray-400 font-bold tracking-wider text-xs rounded-xl hover:border-white/50 hover:text-white transition-all active:scale-95 cursor-pointer"
               >
-                MENU
+                TITLE SCREEN
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* 3D Canvas */}
-      <Canvas camera={{ position: [0, 2, 8], fov: 60 }}>
+      {/* Settings / Pause Modal */}
+      <SettingsModal
+        isOpen={isSettingsOpen || status === 'paused'}
+        onClose={() => {
+          setIsSettingsOpen(false);
+          if (status === 'paused') setStatus('playing');
+        }}
+        isPausedMode={true}
+      />
+
+      {/* 3D Canvas running the high-octane 3D space race with device optimization */}
+      <Canvas
+        camera={{ position: [0, 2, 8], fov: 60 }}
+        dpr={graphicsQuality === 'optimized' ? [1, 1.25] : [1, 1.75]}
+        gl={{
+          powerPreference: 'high-performance',
+          antialias: true,
+          stencil: false,
+          depth: true,
+        }}
+      >
         <color attach="background" args={['#050510']} />
-        <fog attach="fog" args={['#050510', 10, 60]} />
-        <ambientLight intensity={0.5} />
-        <directionalLight position={[10, 20, 10]} intensity={1} />
+        <fog attach="fog" args={['#050510', 15, 90]} />
+        <ambientLight intensity={0.65} />
+        <directionalLight position={[10, 25, 10]} intensity={1.4} />
+        <pointLight position={[0, -1, 2]} color="#00f0ff" intensity={2} distance={10} />
 
-        <Ship />
+        <Ship keysPressed={keysPressed} />
         <World />
-        <MovingGrid />
-        <Stars radius={100} depth={50} count={5000} factor={4} saturation={0} fade speed={1} />
+        <NeonTrack />
+        <FinishLine3D />
+        <SpaceScenery />
+        <Stars
+          radius={120}
+          depth={60}
+          count={graphicsQuality === 'optimized' ? 1200 : 3000}
+          factor={4}
+          saturation={0}
+          fade
+          speed={1.2}
+        />
 
-        <EffectComposer>
-          <Bloom luminanceThreshold={0.2} luminanceSmoothing={0.9} height={300} intensity={1.5} />
+        <EffectComposer multisampling={0}>
+          <Bloom
+            luminanceThreshold={0.2}
+            luminanceSmoothing={0.8}
+            mipmapBlur
+            intensity={graphicsQuality === 'optimized' ? 1.2 : 1.7}
+          />
         </EffectComposer>
       </Canvas>
     </div>
