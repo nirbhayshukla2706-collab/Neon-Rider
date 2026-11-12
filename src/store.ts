@@ -1,9 +1,12 @@
 import { create } from 'zustand';
 import { musicManager } from './utils/musicManager';
+import { submitScoreToLeaderboard } from './lib/leaderboardService';
+import { portalAds } from './utils/portalAds';
 
 export type Difficulty = 'easy' | 'medium' | 'hard' | 'extreme';
 export type GameStatus = 'start' | 'difficulty' | 'levels' | 'playing' | 'paused' | 'levelcomplete' | 'gameover';
 export type PowerUpType = 'shield' | 'boost' | 'weapon';
+export type RenderResolution = 'standard' | 'high' | 'native';
 
 export interface LevelConfig {
   level: number;
@@ -55,33 +58,49 @@ export const getMaxHealth = (diff: Difficulty): number => {
   }
 };
 
-export const getObstacleCount = (diff: Difficulty): number => {
-  // Reduced obstacles as requested by user ("remove some red obstacles in each difficulty")
+export const getObstacleCount = (diff: Difficulty, level: number = 1): number => {
+  const lvl = Math.max(1, Math.min(10, level));
   switch (diff) {
-    case 'easy': return 6;     // Very forgiving, gentle dodging
-    case 'medium': return 9;    // Balanced
-    case 'hard': return 13;    // Challenging
-    case 'extreme': return 16; // Extreme reflex, but down from original 24
+    case 'easy':
+      // Level 1: 6 hazards, Level 2: 9 hazards, Level 3: 11 hazards, Level 4: 13 hazards...
+      return 6 + Math.round((lvl - 1) * 2.2);
+    case 'medium':
+      // Level 1: 10 hazards, Level 2: 13 hazards, Level 3: 15 hazards...
+      return 10 + Math.round((lvl - 1) * 2.4);
+    case 'hard':
+      // Level 1: 15 hazards, Level 2: 18 hazards, Level 3: 21 hazards...
+      return 15 + Math.round((lvl - 1) * 2.5);
+    case 'extreme':
+      // Level 1: 20 hazards, Level 2: 24 hazards, Level 3: 28 hazards...
+      return 20 + Math.round((lvl - 1) * 2.8);
   }
 };
 
-export const getPowerupCount = (diff: Difficulty): number => {
-  // User requirement: "in extreme difficulty... should have less gems which give you power"
+export const getPowerupCount = (diff: Difficulty, level: number = 1): number => {
+  const lvl = Math.max(1, Math.min(10, level));
   switch (diff) {
-    case 'easy': return 5;
-    case 'medium': return 3;
-    case 'hard': return 2;
-    case 'extreme': return 1; // Scarce power gems
+    case 'easy':
+      // Level 1 has 5 powerups; as levels progress, powerups become slightly scarcer
+      return Math.max(2, 5 - Math.floor((lvl - 1) / 3));
+    case 'medium':
+      return Math.max(2, 4 - Math.floor((lvl - 1) / 4));
+    case 'hard':
+      return Math.max(1, 3 - Math.floor((lvl - 1) / 5));
+    case 'extreme':
+      return 1;
   }
 };
 
-export const getInitialSpeed = (diff: Difficulty, level = 1): number => {
-  const levelBonus = (level - 1) * 0.015;
+export const getInitialSpeed = (diff: Difficulty, level: number = 1): number => {
+  const lvl = Math.max(1, Math.min(10, level));
+  // Noticeable speed step per level: Level 2 is distinctly faster and more challenging than Level 1
+  const step = diff === 'easy' ? 0.05 : diff === 'medium' ? 0.055 : diff === 'hard' ? 0.06 : 0.065;
+  const levelBonus = (lvl - 1) * step;
   switch (diff) {
-    case 'easy': return 0.32 + levelBonus;
-    case 'medium': return 0.46 + levelBonus;
-    case 'hard': return 0.62 + levelBonus;
-    case 'extreme': return 0.82 + levelBonus;
+    case 'easy': return 0.30 + levelBonus;    // L1: 0.30, L2: 0.35, L3: 0.40...
+    case 'medium': return 0.42 + levelBonus;  // L1: 0.42, L2: 0.475, L3: 0.53...
+    case 'hard': return 0.56 + levelBonus;    // L1: 0.56, L2: 0.62, L3: 0.68...
+    case 'extreme': return 0.74 + levelBonus; // L1: 0.74, L2: 0.805, L3: 0.87...
   }
 };
 
@@ -93,6 +112,8 @@ export const getScoreMultiplier = (diff: Difficulty): number => {
     case 'extreme': return 3.0;
   }
 };
+
+export type PowerupType = 'shield' | 'weapon' | 'boost' | 'magnet';
 
 interface GameState {
   score: number;
@@ -110,17 +131,22 @@ interface GameState {
   isMuted: boolean;
   musicVolume: number;
   graphicsQuality: 'optimized' | 'ultra';
+  renderResolution: RenderResolution;
   hapticsEnabled: boolean;
   shield: boolean;
+  shieldEndTime: number;
   weaponEndTime: number;
   boostEndTime: number;
+  magnetEndTime: number;
   shipColor: string;
+  hasRevivedThisRun: boolean;
   unlockedLevels: Record<Difficulty, number>;
   levelHighScores: Record<string, number>;
 
   // Actions
   setShipColor: (color: string) => void;
   setGraphicsQuality: (quality: 'optimized' | 'ultra') => void;
+  setRenderResolution: (resolution: RenderResolution) => void;
   toggleHaptics: () => void;
   setMusicVolume: (volume: number) => void;
   incScore: (amount?: number) => void;
@@ -138,8 +164,9 @@ interface GameState {
   nextLevel: () => void;
   togglePause: () => void;
   reset: () => void;
+  revivePlayer: () => void;
   toggleMute: () => void;
-  activatePowerup: (type: 'shield' | 'weapon' | 'boost') => void;
+  activatePowerup: (type: PowerupType) => void;
   unlockAll: () => void;
 }
 
@@ -200,6 +227,14 @@ const getSavedGraphicsQuality = (): 'optimized' | 'ultra' => {
   return isMobileDevice() ? 'optimized' : 'ultra';
 };
 
+const getSavedRenderResolution = (): RenderResolution => {
+  try {
+    const saved = localStorage.getItem('neon_rider_render_resolution');
+    if (saved === 'standard' || saved === 'high' || saved === 'native') return saved;
+  } catch {}
+  return isMobileDevice() ? 'standard' : 'high';
+};
+
 const getSavedHaptics = (): boolean => {
   try {
     const saved = localStorage.getItem('neon_rider_haptics');
@@ -221,7 +256,7 @@ export const useGameStore = create<GameState>((set, get) => ({
   highScore: getSavedHighScore(),
   ringsCollected: 0,
   status: 'start',
-  speed: 0.46,
+  speed: 0.32,
   difficulty: 'easy',
   currentLevel: 1,
   health: 6,
@@ -232,11 +267,15 @@ export const useGameStore = create<GameState>((set, get) => ({
   isMuted: false,
   musicVolume: getSavedMusicVolume(),
   graphicsQuality: getSavedGraphicsQuality(),
+  renderResolution: getSavedRenderResolution(),
   hapticsEnabled: getSavedHaptics(),
   shield: false,
+  shieldEndTime: 0,
   weaponEndTime: 0,
   boostEndTime: 0,
+  magnetEndTime: 0,
   shipColor: '#00f0ff',
+  hasRevivedThisRun: false,
   unlockedLevels: getSavedUnlockedLevels(),
   levelHighScores: getSavedLevelHighScores(),
 
@@ -246,6 +285,12 @@ export const useGameStore = create<GameState>((set, get) => ({
       localStorage.setItem('neon_rider_graphics_quality', graphicsQuality);
     } catch {}
     set({ graphicsQuality });
+  },
+  setRenderResolution: (renderResolution) => {
+    try {
+      localStorage.setItem('neon_rider_render_resolution', renderResolution);
+    } catch {}
+    set({ renderResolution });
   },
   toggleHaptics: () => {
     const newVal = !get().hapticsEnabled;
@@ -281,6 +326,8 @@ export const useGameStore = create<GameState>((set, get) => ({
     const mult = getScoreMultiplier(state.difficulty);
     const amount = Math.round(baseAmount * mult);
     const newScore = state.score + amount;
+    gameRefs.score = newScore;
+    gameRefs.scoreAccumulator = newScore;
     const newHigh = Math.max(newScore, state.highScore);
     if (newHigh > state.highScore) {
       try {
@@ -292,10 +339,12 @@ export const useGameStore = create<GameState>((set, get) => ({
 
   collectRing: () => set((state) => {
     triggerHaptic(20);
-    // Increased ring score points as requested ("add some score points in each level")
+    // Ring score points
     const mult = getScoreMultiplier(state.difficulty);
     const ringPoints = Math.round(60 * mult); // 60 for easy, 90 for medium, 120 for hard, 180 for extreme
     const newScore = state.score + ringPoints;
+    gameRefs.score = newScore;
+    gameRefs.scoreAccumulator = newScore;
     const newHigh = Math.max(newScore, state.highScore);
     if (newHigh > state.highScore) {
       try {
@@ -310,22 +359,56 @@ export const useGameStore = create<GameState>((set, get) => ({
   }),
 
   takeDamage: () => set((state) => {
-    if (state.boostEndTime > Date.now() || state.isCrossingFinish) return state; // Invincible during boost or finish
-    if (state.shield) {
-      triggerHaptic([30, 40, 30]);
-      return { shield: false };
+    if (state.status !== 'playing' || state.isCrossingFinish) return state;
+
+    // Check if Shield Gem power is active (protects aircraft from impact)
+    const isShieldActive = state.shield || state.shieldEndTime > Date.now();
+    if (isShieldActive) {
+      triggerHaptic(25);
+      gameRefs.damageToast = 'SHIELD DEFLECTED IMPACT!';
+      gameRefs.damageToastTime = Date.now() + 1000;
+      return { shield: false, shieldEndTime: 0 };
     }
+
     triggerHaptic([70, 50, 80]);
-    const newHealth = state.health - 1;
+
+    // Requirement: If you touch an obstacle, you lose some speed, 1 heart and 5 score points.
+    // 1. Lose 1 heart
+    const newHealth = Math.max(0, state.health - 1);
+
+    // 2. Lose 5 score points (score cannot drop below 0)
+    const newScore = Math.max(0, state.score - 5);
+    gameRefs.score = newScore;
+    gameRefs.scoreAccumulator = newScore;
+
+    // 3. Lose some speed (impact deceleration penalty)
+    const minCruiseSpeed = getInitialSpeed(state.difficulty, state.currentLevel) * 0.7;
+    const speedLoss = 0.12;
+    const newSpeed = Math.max(minCruiseSpeed, state.speed - speedLoss);
+
+    // Flash and notification toast for player awareness
+    gameRefs.damageFlash = Date.now() + 350;
+    gameRefs.damageToast = '-5 PTS • SPEED REDUCED • -1 HEART';
+    gameRefs.damageToastTime = Date.now() + 1400;
+
     if (newHealth <= 0) {
-      return { health: 0, status: 'gameover' };
+      // Auto-submit high score to leaderboard on crash
+      submitScoreToLeaderboard({
+        score: Math.max(newScore, state.highScore),
+        level: state.currentLevel,
+        difficulty: state.difficulty,
+        rings: state.ringsCollected,
+      }).catch(console.error);
+
+      return { health: 0, speed: newSpeed, score: newScore, status: 'gameover', shield: false, shieldEndTime: 0 };
     }
-    return { health: newHealth };
+    return { health: newHealth, speed: newSpeed, score: newScore, shield: false, shieldEndTime: 0 };
   }),
 
   increaseSpeed: (delta) => set((state) => {
-    // Gradual acceleration by exactly 0.05 per second
-    return { speed: state.speed + 0.05 * delta };
+    // Dynamic progressive acceleration during flight scaled with level
+    const accelRate = 0.02 + (state.currentLevel - 1) * 0.004;
+    return { speed: state.speed + accelRate * delta };
   }),
 
   crossFinishLine: () => {
@@ -346,53 +429,80 @@ export const useGameStore = create<GameState>((set, get) => ({
     const isBoost = state.boostEndTime > Date.now();
     const effectiveSpeed = isBoost ? state.speed * 1.8 : state.speed;
     // Distance meters in game units
-    const distanceGain = effectiveSpeed * delta * 45;
-    const newDist = state.distance + distanceGain;
+    const distanceGain = effectiveSpeed * delta * 50;
+    gameRefs.distance += distanceGain;
+    const currentDist = gameRefs.distance;
 
-    // Award passive flight points per second ("add some score points in each level")
-    const scoreAdd = Math.round(delta * 20 * getScoreMultiplier(state.difficulty));
-    const newScore = state.score + scoreAdd;
-    const newHigh = Math.max(newScore, state.highScore);
-
-    if (newHigh > state.highScore) {
-      try {
-        localStorage.setItem('neon_rider_high_score', newHigh.toString());
-      } catch {}
-    }
+    // THE FASTER YOU GO, THE FASTER YOU SCORE!
+    // Passive score accumulation is directly proportional to flight velocity (effectiveSpeed).
+    // Flying faster or triggering Boost Gem significantly increases score points gained per second!
+    const speedScoreRate = effectiveSpeed * 75 * getScoreMultiplier(state.difficulty);
+    gameRefs.scoreAccumulator = (gameRefs.scoreAccumulator ?? gameRefs.score) + delta * speedScoreRate;
+    gameRefs.score = Math.floor(gameRefs.scoreAccumulator);
 
     // Check if target level distance reached
-    if (newDist >= state.targetDistance) {
+    if (currentDist >= state.targetDistance) {
       if (!state.isCrossingFinish) {
         get().crossFinishLine();
       }
       return;
     }
 
-    set({ distance: newDist, score: newScore, highScore: newHigh });
+    // Throttle React state store updates to 10Hz (every 100ms) to eliminate React re-render lag!
+    const now = Date.now();
+    if (now - gameRefs.lastStoreSync > 100) {
+      gameRefs.lastStoreSync = now;
+      const newScore = gameRefs.score;
+      const newHigh = Math.max(newScore, state.highScore);
+      if (newHigh > state.highScore) {
+        try {
+          localStorage.setItem('neon_rider_high_score', newHigh.toString());
+        } catch {}
+      }
+      set({ distance: currentDist, score: newScore, highScore: newHigh });
+    }
   },
 
   setStatus: (status) => {
     if (status === 'start') {
+      portalAds.gameplayStop();
       musicManager.playTheme('start');
     } else if (status === 'difficulty' || status === 'levels') {
+      portalAds.gameplayStop();
       musicManager.playTheme('difficulty');
     } else if (status === 'playing') {
+      portalAds.gameplayStart();
       musicManager.playTheme('game');
+    } else if (status === 'gameover' || status === 'paused' || status === 'levelcomplete') {
+      portalAds.gameplayStop();
     }
     set({ status });
   },
 
   togglePause: () => set((state) => {
-    if (state.status === 'playing') return { status: 'paused' };
-    if (state.status === 'paused') return { status: 'playing' };
+    if (state.status === 'playing') {
+      portalAds.gameplayStop();
+      return { status: 'paused' };
+    }
+    if (state.status === 'paused') {
+      portalAds.gameplayStart();
+      return { status: 'playing' };
+    }
     return state;
   }),
 
   startLevel: (diff, level) => {
+    portalAds.gameplayStart();
     musicManager.setDifficulty(diff);
     musicManager.playTheme('game');
     const maxHealth = getMaxHealth(diff);
     const targetDistance = getLevelTargetDistance(diff, level);
+    gameRefs.distance = 0;
+    gameRefs.score = 0;
+    gameRefs.scoreAccumulator = 0;
+    gameRefs.damageToast = '';
+    gameRefs.damageToastTime = 0;
+    gameRefs.lastStoreSync = Date.now();
     set({
       difficulty: diff,
       currentLevel: level,
@@ -405,9 +515,12 @@ export const useGameStore = create<GameState>((set, get) => ({
       status: 'playing',
       speed: getInitialSpeed(diff, level),
       shield: false,
+      shieldEndTime: 0,
       weaponEndTime: 0,
       boostEndTime: 0,
+      magnetEndTime: 0,
       isCrossingFinish: false,
+      hasRevivedThisRun: false,
     });
   },
 
@@ -417,6 +530,7 @@ export const useGameStore = create<GameState>((set, get) => ({
   },
 
   completeLevel: () => {
+    portalAds.happytime();
     const state = get();
     const diff = state.difficulty;
     const currentLvl = state.currentLevel;
@@ -444,6 +558,14 @@ export const useGameStore = create<GameState>((set, get) => ({
       } catch {}
     }
 
+    // Auto-submit high score to leaderboard on completing level
+    submitScoreToLeaderboard({
+      score: newHigh,
+      level: currentLvl,
+      difficulty: diff,
+      rings: state.ringsCollected,
+    }).catch(console.error);
+
     set({
       score: finalScore,
       highScore: newHigh,
@@ -465,11 +587,33 @@ export const useGameStore = create<GameState>((set, get) => ({
     get().startLevel(state.difficulty, state.currentLevel);
   },
 
+  revivePlayer: () => {
+    const state = get();
+    if (state.status !== 'playing' && state.status !== 'gameover') return;
+    portalAds.gameplayStart();
+    const now = Date.now();
+    const restoredHealth = Math.min(state.maxHealth, Math.max(2, Math.floor(state.maxHealth / 2)));
+    gameRefs.damageFlash = 0;
+    gameRefs.damageToast = 'SYSTEM REVIVED! SHIELD ACTIVE';
+    gameRefs.damageToastTime = now + 3000;
+    musicManager.playTheme('game');
+    triggerHaptic([40, 80, 120]);
+    set({
+      status: 'playing',
+      health: restoredHealth,
+      shield: true,
+      shieldEndTime: now + 4000,
+      hasRevivedThisRun: true,
+    });
+  },
+
   activatePowerup: (type) => {
     triggerHaptic(30);
     const now = Date.now();
     const bonus = Math.round(50 * getScoreMultiplier(get().difficulty));
     const newScore = get().score + bonus;
+    gameRefs.score = newScore;
+    gameRefs.scoreAccumulator = newScore;
 
     if (type === 'boost') {
       musicManager.setBoostActive(true);
@@ -477,13 +621,14 @@ export const useGameStore = create<GameState>((set, get) => ({
         if (Date.now() >= get().boostEndTime) {
           musicManager.setBoostActive(false);
         }
-      }, 3600);
+      }, 4600);
     }
 
     set((state) => {
-      if (type === 'shield') return { shield: true, score: newScore };
-      if (type === 'weapon') return { weaponEndTime: Math.max(state.weaponEndTime, now) + 5000, score: newScore };
-      if (type === 'boost') return { boostEndTime: Math.max(state.boostEndTime, now) + 3500, score: newScore };
+      if (type === 'shield') return { shield: true, shieldEndTime: Math.max(state.shieldEndTime, now) + 7000, score: newScore };
+      if (type === 'weapon') return { weaponEndTime: Math.max(state.weaponEndTime, now) + 6000, score: newScore };
+      if (type === 'boost') return { boostEndTime: Math.max(state.boostEndTime, now) + 4500, score: newScore };
+      if (type === 'magnet') return { magnetEndTime: Math.max(state.magnetEndTime, now) + 6000, score: newScore };
       return { score: newScore };
     });
   },
@@ -507,4 +652,12 @@ export const gameRefs = {
   shipX: 0,
   touchX: 0,
   touchActive: false,
+  lastDamageTime: 0,
+  damageFlash: 0,
+  damageToast: '',
+  damageToastTime: 0,
+  distance: 0,
+  score: 0,
+  scoreAccumulator: 0,
+  lastStoreSync: 0,
 };

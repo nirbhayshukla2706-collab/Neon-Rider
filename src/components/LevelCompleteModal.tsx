@@ -1,7 +1,9 @@
-import React, { useEffect } from 'react';
-import { useGameStore, LEVEL_CONFIGS, Difficulty, getLevelTargetDistance, getLevelTargetScore } from '../store';
+import React, { useEffect, useState } from 'react';
+import { useGameStore, LEVEL_CONFIGS, Difficulty, getLevelTargetDistance, getLevelTargetScore, getObstacleCount } from '../store';
 import { soundFX } from '../utils/audio';
 import { Trophy, Star, ArrowRight, RotateCcw, Menu, Sparkles, Disc, Heart, Flag } from 'lucide-react';
+import LeaderboardModal from './LeaderboardModal';
+import { portalAds } from '../utils/portalAds';
 
 export default function LevelCompleteModal() {
   const status = useGameStore((s) => s.status);
@@ -14,6 +16,8 @@ export default function LevelCompleteModal() {
   const reset = useGameStore((s) => s.reset);
   const setStatus = useGameStore((s) => s.setStatus);
   const isMuted = useGameStore((s) => s.isMuted);
+
+  const [isLeaderboardOpen, setIsLeaderboardOpen] = useState(false);
 
   const levelCfg = LEVEL_CONFIGS[currentLevel - 1] || LEVEL_CONFIGS[0];
   const targetDistance = getLevelTargetDistance(difficulty, currentLevel);
@@ -33,11 +37,13 @@ export default function LevelCompleteModal() {
 
   const handleNext = () => {
     soundFX.playStart(isMuted);
+    portalAds.showInterstitialAd().catch(() => {});
     nextLevel();
   };
 
   const handleReplay = () => {
     soundFX.playStart(isMuted);
+    portalAds.showInterstitialAd().catch(() => {});
     reset();
   };
 
@@ -49,10 +55,10 @@ export default function LevelCompleteModal() {
   return (
     <div
       id="level-complete-modal"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md p-4 animate-in fade-in zoom-in duration-300"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md p-3 sm:p-4 animate-in fade-in zoom-in duration-300"
       style={{ fontFamily: 'var(--font-orbitron), sans-serif' }}
     >
-      <div className="relative w-full max-w-md bg-[#070718]/95 border-2 border-emerald-400/80 rounded-2xl p-6 sm:p-8 shadow-[0_0_50px_rgba(52,211,153,0.4)] text-white text-center">
+      <div className="relative w-full max-w-md max-h-[92dvh] overflow-y-auto bg-[#070718]/95 border-2 border-emerald-400/80 rounded-2xl p-5 sm:p-8 shadow-[0_0_50px_rgba(52,211,153,0.4)] text-white text-center">
         {/* Glow ambient background element */}
         <div className="absolute -top-12 inset-x-0 mx-auto w-32 h-32 bg-emerald-500/20 blur-3xl pointer-events-none rounded-full" />
 
@@ -113,14 +119,19 @@ export default function LevelCompleteModal() {
         {/* Action Buttons */}
         <div className="flex flex-col gap-2.5">
           {!isFinalLevel ? (
-            <button
-              id="next-level-btn"
-              onClick={handleNext}
-              className="w-full py-3.5 px-6 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-black font-black text-sm sm:text-base tracking-widest uppercase transition-all duration-200 shadow-[0_0_25px_rgba(52,211,153,0.6)] flex items-center justify-center gap-2 active:scale-95 cursor-pointer"
-            >
-              <span>NEXT MISSION</span>
-              <ArrowRight size={18} />
-            </button>
+            <>
+              <button
+                id="next-level-btn"
+                onClick={handleNext}
+                className="w-full py-3.5 px-6 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-black font-black text-sm sm:text-base tracking-widest uppercase transition-all duration-200 shadow-[0_0_25px_rgba(52,211,153,0.6)] flex items-center justify-center gap-2 active:scale-95 cursor-pointer"
+              >
+                <span>NEXT MISSION (LVL {currentLevel + 1})</span>
+                <ArrowRight size={18} />
+              </button>
+              <div className="text-[11px] text-cyan-300/80 font-sans tracking-wide">
+                Warning: Level {currentLevel + 1} has increased velocity & {getObstacleCount(difficulty, currentLevel + 1)} hazards!
+              </div>
+            </>
           ) : (
             <button
               id="finish-campaign-btn"
@@ -131,6 +142,18 @@ export default function LevelCompleteModal() {
               <Trophy size={18} />
             </button>
           )}
+
+          <button
+            id="levelcomplete-leaderboard-btn"
+            onClick={() => {
+              soundFX.playClick(isMuted);
+              setIsLeaderboardOpen(true);
+            }}
+            className="w-full py-2.5 px-4 bg-amber-500/20 border border-amber-400 text-amber-300 font-black tracking-wider text-xs rounded-xl hover:bg-amber-400 hover:text-black transition-all shadow-[0_0_15px_rgba(251,191,36,0.3)] active:scale-95 flex items-center justify-center gap-2 cursor-pointer"
+          >
+            <Trophy size={15} />
+            <span>GLOBAL LEADERBOARD</span>
+          </button>
 
           <div className="grid grid-cols-2 gap-2">
             <button
@@ -153,6 +176,11 @@ export default function LevelCompleteModal() {
           </div>
         </div>
       </div>
+
+      <LeaderboardModal
+        isOpen={isLeaderboardOpen}
+        onClose={() => setIsLeaderboardOpen(false)}
+      />
     </div>
   );
 }

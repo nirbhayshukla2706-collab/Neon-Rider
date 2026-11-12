@@ -3,7 +3,10 @@ import { useGameStore } from '../store';
 import { soundFX } from '../utils/audio';
 import { musicManager } from '../utils/musicManager';
 import SettingsModal from './SettingsModal';
-import { Trophy, Volume2, VolumeX, Music } from 'lucide-react';
+import LeaderboardModal from './LeaderboardModal';
+import AuthModal from './AuthModal';
+import { onPilotAuthStateChanged, PilotUser } from '../lib/pilotAuthService';
+import { Trophy, Volume2, VolumeX, User as UserIcon, LogIn, Sparkles, Zap } from 'lucide-react';
 
 export default function StartScreen() {
   const setStatus = useGameStore((s) => s.setStatus);
@@ -12,7 +15,18 @@ export default function StartScreen() {
   const highScore = useGameStore((s) => s.highScore);
 
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isLeaderboardOpen, setIsLeaderboardOpen] = useState(false);
+  const [isAuthOpen, setIsAuthOpen] = useState(false);
+  const [currentUser, setCurrentUser] = useState<PilotUser | null>(null);
   const [isHovered, setIsHovered] = useState(false);
+
+  // Monitor auth status
+  useEffect(() => {
+    const unsub = onPilotAuthStateChanged((user) => {
+      setCurrentUser(user);
+    });
+    return () => unsub();
+  }, []);
 
   // Play start screen theme on mount
   useEffect(() => {
@@ -25,8 +39,12 @@ export default function StartScreen() {
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       musicManager.unlock();
-      if (isSettingsOpen) {
-        if (e.key === 'Escape') setIsSettingsOpen(false);
+      if (isSettingsOpen || isLeaderboardOpen || isAuthOpen) {
+        if (e.key === 'Escape') {
+          setIsSettingsOpen(false);
+          setIsLeaderboardOpen(false);
+          setIsAuthOpen(false);
+        }
         return;
       }
       if (e.code === 'Space' || e.code === 'Enter') {
@@ -36,7 +54,7 @@ export default function StartScreen() {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isSettingsOpen, isMuted]);
+  }, [isSettingsOpen, isLeaderboardOpen, isAuthOpen, isMuted]);
 
   const handleStart = () => {
     musicManager.unlock();
@@ -51,6 +69,20 @@ export default function StartScreen() {
     setIsSettingsOpen(true);
   };
 
+  const openLeaderboard = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    musicManager.unlock();
+    soundFX.playClick(isMuted);
+    setIsLeaderboardOpen(true);
+  };
+
+  const openAuth = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    musicManager.unlock();
+    soundFX.playClick(isMuted);
+    setIsAuthOpen(true);
+  };
+
   const toggleSound = (e: React.MouseEvent) => {
     e.stopPropagation();
     soundFX.playClick(!isMuted);
@@ -60,7 +92,7 @@ export default function StartScreen() {
   return (
     <div
       id="neon-rider-start-screen"
-      className="relative w-full h-screen overflow-hidden select-none bg-[#050510]"
+      className="relative w-full h-full overflow-hidden select-none bg-[#050510]"
       style={{ fontFamily: 'var(--font-orbitron), sans-serif' }}
     >
       {/* Background Graphic matching Version 2 screenshot */}
@@ -85,24 +117,52 @@ export default function StartScreen() {
       </div>
 
       {/* Top Bar Header Navigation */}
-      <header className="absolute top-0 left-0 right-0 z-20 p-4 sm:p-6 md:p-8 flex items-center justify-between pointer-events-auto">
-        {/* Top Left: High Score Pill & Sound Toggle */}
-        <div className="flex items-center gap-3">
-          {highScore > 0 && (
-            <div
-              id="high-score-badge"
-              className="flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-black/60 backdrop-blur-md border border-cyan-500/40 text-cyan-300 shadow-[0_0_15px_rgba(0,240,255,0.3)] text-xs sm:text-sm font-bold"
-            >
-              <Trophy size={16} className="text-amber-400 animate-bounce duration-1000" />
-              <span className="text-gray-400 uppercase text-[10px] sm:text-xs">BEST:</span>
-              <span className="text-amber-300 font-black tracking-wider">{highScore}</span>
-            </div>
-          )}
+      <header className="absolute top-0 left-0 right-0 z-20 p-3 sm:p-5 md:p-6 flex items-center justify-between pointer-events-auto">
+        {/* Top Left: Leaderboard CTA, High Score Pill & Sound Toggle */}
+        <div className="flex items-center gap-2 sm:gap-3">
+          {/* Global Leaderboard Button */}
+          <button
+            id="start-leaderboard-btn"
+            onClick={openLeaderboard}
+            className="flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 sm:py-2.5 rounded-xl bg-amber-950/40 backdrop-blur-md border-2 border-amber-400/80 text-amber-300 hover:text-white hover:border-amber-300 hover:bg-amber-900/60 transition-all shadow-[0_0_18px_rgba(251,191,36,0.4)] text-xs sm:text-sm font-black cursor-pointer active:scale-95"
+            title="View Global Leaderboard"
+          >
+            <Trophy size={16} className="text-amber-400 animate-bounce duration-1000" />
+            <span className="hidden xs:inline tracking-wider">LEADERBOARD</span>
+          </button>
+
+          {/* User Sign In / Profile Pill */}
+          <button
+            id="start-auth-pill-btn"
+            onClick={currentUser ? openLeaderboard : openAuth}
+            className={`flex items-center gap-1.5 sm:gap-2 px-3 sm:px-3.5 py-2 sm:py-2.5 rounded-xl backdrop-blur-md border transition-all text-xs font-bold cursor-pointer active:scale-95 ${
+              currentUser
+                ? 'bg-cyan-950/40 border-cyan-400 text-cyan-300 shadow-[0_0_12px_rgba(0,240,255,0.3)]'
+                : 'bg-black/60 border-cyan-500/40 text-gray-300 hover:text-white hover:border-cyan-300'
+            }`}
+            title={currentUser ? `Active Pilot: ${currentUser.displayName || 'Callsign Registered'}` : 'Log in with Username & Password to join Leaderboard'}
+          >
+            {currentUser ? (
+              <>
+                <div className="w-4 h-4 rounded-full bg-cyan-400 text-black text-[10px] font-black flex items-center justify-center">
+                  {currentUser.displayName ? currentUser.displayName[0].toUpperCase() : 'P'}
+                </div>
+                <span className="max-w-[80px] sm:max-w-[120px] truncate font-sans text-[11px] sm:text-xs">
+                  {currentUser.displayName || currentUser.username}
+                </span>
+              </>
+            ) : (
+              <>
+                <LogIn size={15} className="text-cyan-400" />
+                <span className="hidden sm:inline">PILOT LOGIN</span>
+              </>
+            )}
+          </button>
 
           <button
             id="sound-toggle-btn"
             onClick={toggleSound}
-            className="p-2 sm:p-2.5 rounded-xl bg-black/60 backdrop-blur-md border border-cyan-500/40 text-cyan-400 hover:text-white hover:border-cyan-300 transition-all shadow-[0_0_10px_rgba(0,255,255,0.2)]"
+            className="p-2 sm:p-2.5 rounded-xl bg-black/60 backdrop-blur-md border border-cyan-500/40 text-cyan-400 hover:text-white hover:border-cyan-300 transition-all shadow-[0_0_10px_rgba(0,255,255,0.2)] cursor-pointer"
             title={isMuted ? 'Unmute Audio' : 'Mute Audio'}
             aria-label="Toggle Audio"
           >
@@ -110,11 +170,11 @@ export default function StartScreen() {
           </button>
         </div>
 
-        {/* Top Right: Glowing Neon Pause/Menu Button [ || ] matching screenshot */}
+        {/* Top Right: Glowing Neon Pause/Menu Button [ || ] */}
         <button
           id="start-menu-button"
           onClick={openSettings}
-          className="group relative flex items-center justify-center w-12 h-12 sm:w-14 sm:h-14 rounded-xl sm:rounded-2xl bg-cyan-950/40 backdrop-blur-md border-2 border-cyan-400 shadow-[0_0_20px_rgba(0,240,255,0.8),inset_0_0_10px_rgba(0,240,255,0.4)] hover:shadow-[0_0_30px_rgba(0,240,255,1),inset_0_0_15px_rgba(0,240,255,0.6)] hover:border-white transition-all duration-300 active:scale-95"
+          className="group relative flex items-center justify-center w-11 h-11 sm:w-13 sm:h-13 rounded-xl sm:rounded-2xl bg-cyan-950/40 backdrop-blur-md border-2 border-cyan-400 shadow-[0_0_20px_rgba(0,240,255,0.8),inset_0_0_10px_rgba(0,240,255,0.4)] hover:shadow-[0_0_30px_rgba(0,240,255,1),inset_0_0_15px_rgba(0,240,255,0.6)] hover:border-white transition-all duration-300 active:scale-95 cursor-pointer"
           aria-label="Settings and Options"
           title="Game Menu"
         >
@@ -139,7 +199,7 @@ export default function StartScreen() {
 
           {/* "Neon Rider" Angular Cyber Frame & Title */}
           <div className="relative px-6 sm:px-10 py-2 sm:py-3.5 my-1">
-            {/* High-tech SVG polygon chamfered border matching screenshot */}
+            {/* High-tech SVG polygon chamfered border */}
             <svg
               className="absolute inset-0 w-full h-full pointer-events-none filter drop-shadow-[0_0_15px_rgba(0,240,255,0.9)]"
               viewBox="0 0 400 80"
@@ -152,7 +212,6 @@ export default function StartScreen() {
                 strokeWidth="3.5"
                 strokeLinejoin="round"
               />
-              {/* Corner accent details */}
               <polyline points="35,12 365,12" stroke="#ffffff" strokeWidth="1" opacity="0.6" />
               <circle cx="25" cy="4" r="2" fill="#00f0ff" />
               <circle cx="375" cy="4" r="2" fill="#00f0ff" />
@@ -174,7 +233,6 @@ export default function StartScreen() {
 
           {/* "3D" Fire Gradient & Cyber Accent Wings */}
           <div className="relative flex items-center justify-center gap-3 sm:gap-6 mt-0 sm:mt-1">
-            {/* Left cybernetic horizontal bracket bar */}
             <div className="flex items-center gap-1">
               <span className="w-8 sm:w-16 md:w-24 h-[3px] bg-gradient-to-r from-transparent to-fuchsia-500 shadow-[0_0_8px_#ff00ff]" />
               <span className="w-2.5 h-2.5 rotate-45 border-t-2 border-r-2 border-fuchsia-400" />
@@ -191,7 +249,6 @@ export default function StartScreen() {
               3D
             </span>
 
-            {/* Right cybernetic horizontal bracket bar */}
             <div className="flex items-center gap-1">
               <span className="w-2.5 h-2.5 rotate-45 border-b-2 border-l-2 border-amber-400" />
               <span className="w-8 sm:w-16 md:w-24 h-[3px] bg-gradient-to-l from-transparent to-amber-500 shadow-[0_0_8px_#ffaa00]" />
@@ -201,7 +258,6 @@ export default function StartScreen() {
 
         {/* BOTTOM SECTION: "PRESS TO START" BUTTON */}
         <div className="w-full flex flex-col items-center gap-4 sm:gap-6 pointer-events-auto mb-4">
-          {/* "PRESS TO START" Cyber Bracket Button matching screenshot */}
           <button
             id="press-to-start-button"
             onClick={handleStart}
@@ -234,12 +290,33 @@ export default function StartScreen() {
             <div className="absolute -bottom-2 inset-x-8 h-4 bg-cyan-500/20 blur-md pointer-events-none rounded-full" />
           </button>
 
-          {/* Quick Subtitle Hint */}
-          <div className="text-[11px] sm:text-xs text-cyan-300/70 tracking-widest uppercase font-semibold font-sans">
-            Press Space / Click Anywhere • Drag to Steer
+          {/* Quick Subtitle Hint & Core Flight Directives */}
+          <div className="flex flex-col items-center gap-2 max-w-lg px-4 text-center">
+            <div className="flex items-center gap-2 px-3 py-1 rounded-full bg-cyan-950/60 border border-cyan-500/40 text-[10px] sm:text-[11px] text-cyan-200 tracking-wider font-semibold shadow-[0_0_12px_rgba(0,240,255,0.2)]">
+              <Zap size={13} className="text-amber-400 animate-pulse" />
+              <span style={{ fontFamily: 'var(--font-orbitron)' }}>FASTER SPEED = FASTER SCORING</span>
+            </div>
+            <div className="text-[10px] sm:text-xs text-gray-400 font-sans tracking-wide">
+              Avoid Obstacles (-1 Heart, -5 Pts, Speed Loss) • Collect Limited-Time Power Gems
+            </div>
+            <div className="text-[10px] sm:text-[11px] text-cyan-400/70 tracking-widest uppercase font-semibold font-sans">
+              Press Space / Click Anywhere • Drag / Tilt to Steer
+            </div>
           </div>
         </div>
       </main>
+
+      {/* Global Leaderboard Modal */}
+      <LeaderboardModal
+        isOpen={isLeaderboardOpen}
+        onClose={() => setIsLeaderboardOpen(false)}
+      />
+
+      {/* Auth Modal for Direct Sign In */}
+      <AuthModal
+        isOpen={isAuthOpen}
+        onClose={() => setIsAuthOpen(false)}
+      />
 
       {/* Settings / Options Modal */}
       <SettingsModal
@@ -250,3 +327,4 @@ export default function StartScreen() {
     </div>
   );
 }
+

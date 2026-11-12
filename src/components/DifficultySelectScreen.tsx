@@ -98,7 +98,7 @@ export default function DifficultySelectScreen() {
   return (
     <div
       id="difficulty-select-screen"
-      className="relative w-full h-screen overflow-y-auto overflow-x-hidden bg-[#050510] text-white select-none py-6 px-4 sm:px-8 flex flex-col justify-between"
+      className="relative w-full h-full overflow-y-auto overflow-x-hidden bg-[#050510] text-white select-none py-6 px-4 sm:px-8 flex flex-col justify-between"
       style={{ fontFamily: 'var(--font-orbitron), sans-serif' }}
     >
       {/* Background Graphic & Atmosphere */}

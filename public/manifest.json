@@ -1,0 +1,16 @@
+{
+  "short_name": "Neon Rider",
+  "name": "Neon Rider 3D - Sci-Fi Aircraft Flight Runner",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "type": "image/svg+xml",
+      "sizes": "192x192 512x512"
+    }
+  ],
+  "start_url": "/",
+  "background_color": "#050510",
+  "theme_color": "#050510",
+  "display": "standalone",
+  "orientation": "portrait"
+}

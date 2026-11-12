@@ -1,8 +1,18 @@
 import React, { useEffect } from 'react';
-import { useGameStore, LEVEL_CONFIGS, Difficulty, getMaxHealth, getScoreMultiplier, getLevelTargetDistance, getLevelTargetScore } from '../store';
+import {
+  useGameStore,
+  LEVEL_CONFIGS,
+  Difficulty,
+  getMaxHealth,
+  getScoreMultiplier,
+  getLevelTargetDistance,
+  getLevelTargetScore,
+  getObstacleCount,
+  getInitialSpeed,
+} from '../store';
 import { soundFX } from '../utils/audio';
 import { musicManager } from '../utils/musicManager';
-import { ArrowLeft, Lock, Play, Star, Trophy, Volume2, VolumeX, Heart, Shield, Unlock, CheckCircle, Flag } from 'lucide-react';
+import { ArrowLeft, Lock, Play, Star, Trophy, Volume2, VolumeX, Heart, Shield, Unlock, CheckCircle, Flag, Zap, AlertTriangle } from 'lucide-react';
 
 export default function LevelSelectScreen() {
   const difficulty = useGameStore((s) => s.difficulty);
@@ -58,7 +68,7 @@ export default function LevelSelectScreen() {
   return (
     <div
       id="level-select-screen"
-      className="relative w-full h-screen overflow-y-auto overflow-x-hidden bg-[#050510] text-white select-none py-6 px-4 sm:px-8 flex flex-col justify-between"
+      className="relative w-full h-full overflow-y-auto overflow-x-hidden bg-[#050510] text-white select-none py-6 px-4 sm:px-8 flex flex-col justify-between"
       style={{ fontFamily: 'var(--font-orbitron), sans-serif' }}
     >
       {/* Background Graphic */}
@@ -196,20 +206,36 @@ export default function LevelSelectScreen() {
                 </div>
 
                 {/* Target Metric */}
-                <div className="p-2 rounded-lg bg-black/40 border border-white/5 mb-3 text-[11px]">
+                <div className="p-2 rounded-lg bg-black/40 border border-white/5 mb-3 text-[11px] space-y-1">
                   <div className="flex justify-between items-center text-gray-400">
                     <span className="flex items-center gap-1">
                       <Flag size={11} className="text-cyan-400" /> Finish:
                     </span>
                     <span className="font-bold text-cyan-300">{targetDistance}m</span>
                   </div>
+                  <div className="flex justify-between items-center text-gray-400">
+                    <span className="flex items-center gap-1">
+                      <Zap size={11} className="text-amber-400" /> Velocity:
+                    </span>
+                    <span className="font-bold text-amber-300">
+                      {Math.round(getInitialSpeed(difficulty, cfg.level) * 100)}%
+                    </span>
+                  </div>
+                  <div className="flex justify-between items-center text-gray-400">
+                    <span className="flex items-center gap-1">
+                      <AlertTriangle size={11} className="text-rose-400" /> Hazards:
+                    </span>
+                    <span className="font-bold text-rose-300">
+                      {getObstacleCount(difficulty, cfg.level)}
+                    </span>
+                  </div>
                   {levelScore > 0 ? (
-                    <div className="flex justify-between text-gray-400 mt-1">
+                    <div className="flex justify-between text-gray-400 pt-0.5 border-t border-white/5">
                       <span>Best:</span>
                       <span className="font-bold text-amber-300">{levelScore}</span>
                     </div>
                   ) : (
-                    <div className="flex justify-between text-gray-400 mt-1">
+                    <div className="flex justify-between text-gray-400 pt-0.5 border-t border-white/5">
                       <span>Target:</span>
                       <span className="font-bold text-gray-300">{targetScore} pts</span>
                     </div>
