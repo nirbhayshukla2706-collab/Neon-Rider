@@ -13,6 +13,7 @@ import {
 import { soundFX } from '../utils/audio';
 import { musicManager } from '../utils/musicManager';
 import { ArrowLeft, Lock, Play, Star, Trophy, Volume2, VolumeX, Heart, Shield, Unlock, CheckCircle, Flag, Zap, AlertTriangle } from 'lucide-react';
+import { AdsterraNativeBanner } from './AdsterraAd';
 
 export default function LevelSelectScreen() {
   const difficulty = useGameStore((s) => s.difficulty);
@@ -74,7 +75,7 @@ export default function LevelSelectScreen() {
       {/* Background Graphic */}
       <div className="fixed inset-0 z-0 pointer-events-none">
         <img
-          src="/assets/neon_rider_v2_bg.jpg"
+          src="./assets/neon_rider_v2_bg.jpg"
           alt="Universe"
           className="w-full h-full object-cover opacity-30 scale-105"
           referrerPolicy="no-referrer"
@@ -288,6 +289,9 @@ export default function LevelSelectScreen() {
             );
           })}
         </div>
+
+        {/* Adsterra Native Banner */}
+        <AdsterraNativeBanner className="mt-6" />
       </main>
 
       {/* Footer */}

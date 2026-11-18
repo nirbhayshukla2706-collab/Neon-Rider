@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { useGameStore, LEVEL_CONFIGS, Difficulty, getLevelTargetDistance, getLevelTargetScore, getObstacleCount } from '../store';
 import { soundFX } from '../utils/audio';
-import { Trophy, Star, ArrowRight, RotateCcw, Menu, Sparkles, Disc, Heart, Flag } from 'lucide-react';
+import { Trophy, Star, ArrowRight, RotateCcw, Menu, Sparkles, Disc, Heart, Flag, Gift } from 'lucide-react';
 import LeaderboardModal from './LeaderboardModal';
 import { portalAds } from '../utils/portalAds';
+import { ADSTERRA_DIRECT_LINK, AdsterraBanner468x60 } from './AdsterraAd';
 
 export default function LevelCompleteModal() {
   const status = useGameStore((s) => s.status);
@@ -15,9 +16,11 @@ export default function LevelCompleteModal() {
   const nextLevel = useGameStore((s) => s.nextLevel);
   const reset = useGameStore((s) => s.reset);
   const setStatus = useGameStore((s) => s.setStatus);
+  const incScore = useGameStore((s) => s.incScore);
   const isMuted = useGameStore((s) => s.isMuted);
 
   const [isLeaderboardOpen, setIsLeaderboardOpen] = useState(false);
+  const [bonusClaimed, setBonusClaimed] = useState(false);
 
   const levelCfg = LEVEL_CONFIGS[currentLevel - 1] || LEVEL_CONFIGS[0];
   const targetDistance = getLevelTargetDistance(difficulty, currentLevel);
@@ -27,6 +30,7 @@ export default function LevelCompleteModal() {
   useEffect(() => {
     if (status === 'levelcomplete') {
       soundFX.playLevelClear(isMuted);
+      setBonusClaimed(false);
     }
   }, [status, isMuted]);
 
@@ -143,6 +147,24 @@ export default function LevelCompleteModal() {
             </button>
           )}
 
+          {!bonusClaimed && (
+            <a
+              id="levelcomplete-sponsor-bonus-btn"
+              href={ADSTERRA_DIRECT_LINK}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => {
+                soundFX.playBonus(isMuted);
+                incScore(250);
+                setBonusClaimed(true);
+              }}
+              className="w-full py-2.5 px-4 bg-gradient-to-r from-fuchsia-600/30 to-cyan-500/30 border border-fuchsia-400 text-fuchsia-200 font-black tracking-wider text-xs rounded-xl hover:from-fuchsia-500 hover:to-cyan-400 hover:text-black transition-all shadow-[0_0_18px_rgba(217,70,239,0.35)] active:scale-95 flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <Gift size={15} />
+              <span>CLAIM SPONSOR BONUS (+250 PTS)</span>
+            </a>
+          )}
+
           <button
             id="levelcomplete-leaderboard-btn"
             onClick={() => {
@@ -175,6 +197,9 @@ export default function LevelCompleteModal() {
             </button>
           </div>
         </div>
+
+        {/* Bottom 468x60 Adsterra Banner */}
+        <AdsterraBanner468x60 className="mt-4" />
       </div>
 
       <LeaderboardModal

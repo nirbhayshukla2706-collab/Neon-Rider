@@ -1,39 +1,87 @@
 /**
- * Game Portal Ad SDK Adapter for Neon Rider 3D
- * Supports:
- * - CrazyGames SDK (v2 / v3)
- * - Poki SDK (v2)
- * - GameDistribution SDK
- * - Standalone / Development fallback simulator
+ * Game Portal Ad & Lifecycle SDK Adapter for Neon Rider 3D
+ * Primary Support:
+ * - Playhop.com / Yandex Games SDK (/sdk.js -> YaGames.init())
+ *   - LoadingAPI.ready()
+ *   - GameplayAPI.start() / stop()
+ *   - adv.showFullscreenAdv() (Midgame / Interstitial)
+ *   - adv.showRewardedVideo() (Watch Ad to Revive)
+ *   - game_api_pause / game_api_resume & tab visibility audio mute
  *
- * Provides:
- * - Interstitial / Midgame ads (level complete, restarts)
- * - Rewarded video ads (revive player, extra shields, score boost)
- * - Audio mute / unmute synchronization
- * - Lifecycle tracking (gameplayStart, gameplayStop, happytime)
+ * Also compatible with:
+ * - CrazyGames SDK v3 (if running on CrazyGames)
+ * - Poki SDK v2 (if running on Poki)
+ * - Standalone / Local Preview mode
  */
 
 import { musicManager } from './musicManager';
-import { useGameStore } from '../store';
+import { soundFX } from './audio';
+
+interface CrazyGamesSettings {
+  muteAudio?: boolean;
+}
+
+interface YSDKInstance {
+  adv?: {
+    showFullscreenAdv?: (options?: {
+      callbacks?: {
+        onOpen?: () => void;
+        onClose?: (wasShown?: boolean) => void;
+        onError?: (error?: unknown) => void;
+      };
+    }) => void;
+    showRewardedVideo?: (options?: {
+      callbacks?: {
+        onOpen?: () => void;
+        onRewarded?: () => void;
+        onClose?: () => void;
+        onError?: (error?: unknown) => void;
+      };
+    }) => void;
+  };
+  features?: {
+    LoadingAPI?: {
+      ready?: () => void;
+    };
+    GameplayAPI?: {
+      start?: () => void;
+      stop?: () => void;
+    };
+  };
+  on?: (event: string, callback: () => void) => void;
+  EVENTS?: {
+    GAME_API_PAUSE?: string;
+    GAME_API_RESUME?: string;
+  };
+}
 
 declare global {
   interface Window {
+    YaGames?: {
+      init: () => Promise<YSDKInstance>;
+    };
+    ysdk?: YSDKInstance;
     CrazyGames?: {
       SDK?: {
+        init?: () => Promise<void>;
         ad?: {
           requestAd: (
             type: 'midgame' | 'rewarded',
             callbacks?: {
               adStarted?: () => void;
               adFinished?: () => void;
-              adError?: (error: unknown) => void;
+              adError?: (error: unknown, errorData?: unknown) => void;
             }
-          ) => Promise<void>;
+          ) => void;
         };
         game?: {
           gameplayStart?: () => void;
           gameplayStop?: () => void;
+          loadingStart?: () => void;
+          loadingStop?: () => void;
           happytime?: () => void;
+          settings?: CrazyGamesSettings;
+          addSettingsChangeListener?: (listener: (settings: CrazyGamesSettings) => void) => void;
         };
       };
     };
@@ -45,87 +93,256 @@ declare global {
       gameplayStop?: () => void;
       happyTime?: (magnitude: number) => void;
     };
-    gdsdk?: {
-      showAd?: (type?: string) => Promise<void>;
-    };
   }
 }
 
 class PortalAdsManager {
   private lastInterstitialTime: number = 0;
-  private readonly INTERSTITIAL_COOLDOWN_MS = 60000; // 60 seconds minimum between non-rewarded ads to comply with portal policies
+  private readonly INTERSTITIAL_COOLDOWN_MS = 60000;
   private isAdPlaying: boolean = false;
-  private wasMutedBeforeAd: boolean = false;
+  private platformMuted: boolean = false;
+  private isTabHidden: boolean = false;
+
+  // Playhop / YaGames state
+  private ysdk: YSDKInstance | null = null;
+  private ysdkInitPromise: Promise<YSDKInstance | null> | null = null;
+  private isGameReadySent: boolean = false;
+
+  // CrazyGames state
+  private cgInitialized: boolean = false;
+  private cgInitPromise: Promise<void> | null = null;
 
   constructor() {
     this.initSDKs();
   }
 
+  private syncAudioMute() {
+    const shouldForceMute = this.isAdPlaying || this.platformMuted || this.isTabHidden;
+    musicManager.setForceMuted(shouldForceMute);
+    soundFX.setForceMuted(shouldForceMute);
+  }
+
+  private applyCrazyGamesSettings(settings?: CrazyGamesSettings) {
+    if (!settings) return;
+    if (typeof settings.muteAudio === 'boolean') {
+      this.platformMuted = settings.muteAudio;
+      this.syncAudioMute();
+    }
+  }
+
+  private async ensurePlayhopInit(): Promise<YSDKInstance | null> {
+    if (typeof window === 'undefined' || !window.YaGames?.init) return null;
+    if (this.ysdk) return this.ysdk;
+
+    if (!this.ysdkInitPromise) {
+      this.ysdkInitPromise = (async () => {
+        try {
+          const sdk = await window.YaGames!.init();
+          this.ysdk = sdk;
+          window.ysdk = sdk;
+
+          // Listen for Playhop/Yandex platform pause & resume events
+          try {
+            sdk.on?.('game_api_pause', () => {
+              this.platformMuted = true;
+              this.syncAudioMute();
+            });
+            sdk.on?.('game_api_resume', () => {
+              this.platformMuted = false;
+              this.syncAudioMute();
+            });
+          } catch {}
+
+          // If gameReady() was already requested before SDK finished init, send it now
+          if (this.isGameReadySent) {
+            sdk.features?.LoadingAPI?.ready?.();
+          }
+
+          return sdk;
+        } catch (err) {
+          console.warn('[PortalAds] Playhop / YaGames init skipped (outside portal):', err);
+          return null;
+        }
+      })();
+    }
+
+    return await this.ysdkInitPromise;
+  }
+
+  private async ensureCrazyGamesInit(): Promise<boolean> {
+    if (typeof window === 'undefined' || !window.CrazyGames?.SDK) return false;
+    if (this.cgInitialized) return true;
+
+    if (!this.cgInitPromise) {
+      this.cgInitPromise = (async () => {
+        try {
+          const sdk = window.CrazyGames?.SDK;
+          if (!sdk) return;
+
+          if (typeof sdk.init === 'function') {
+            await sdk.init();
+          }
+          this.cgInitialized = true;
+          sdk.game?.loadingStop?.();
+
+          if (sdk.game?.settings) {
+            this.applyCrazyGamesSettings(sdk.game.settings);
+          }
+          sdk.game?.addSettingsChangeListener?.((newSettings) => {
+            this.applyCrazyGamesSettings(newSettings);
+          });
+        } catch (err) {
+          console.warn('[PortalAds] CrazyGames SDK init skipped:', err);
+        }
+      })();
+    }
+
+    await this.cgInitPromise;
+    return this.cgInitialized;
+  }
+
   private initSDKs() {
     if (typeof window === 'undefined') return;
 
-    // Detect and initialize Poki SDK if present
-    if (window.PokiSDK && typeof window.PokiSDK.init === 'function') {
-      window.PokiSDK.init()
-        .then(() => console.log('[PortalAds] Poki SDK Initialized successfully'))
-        .catch(() => console.warn('[PortalAds] Poki SDK init warning'));
+    // Mute audio automatically when browser tab / Playhop iframe loses visibility
+    document.addEventListener('visibilitychange', () => {
+      this.isTabHidden = document.hidden;
+      this.syncAudioMute();
+    });
+
+    window.addEventListener('blur', () => {
+      this.isTabHidden = true;
+      this.syncAudioMute();
+    });
+
+    window.addEventListener('focus', () => {
+      this.isTabHidden = false;
+      this.syncAudioMute();
+    });
+
+    // Check URL param fallback for local testing (?muteAudio=true)
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('muteAudio') === 'true') {
+        this.platformMuted = true;
+        this.syncAudioMute();
+      }
+    } catch {}
+
+    // 1. Playhop / YaGames SDK
+    if (window.YaGames?.init) {
+      this.ensurePlayhopInit();
     }
+
+    // 2. CrazyGames SDK (if present on host)
+    if (window.CrazyGames?.SDK) {
+      this.ensureCrazyGamesInit();
+    }
+
+    // 3. Poki SDK (if present on host)
+    if (window.PokiSDK && typeof window.PokiSDK.init === 'function') {
+      window.PokiSDK.init().catch(() => {});
+    }
+  }
+
+  /**
+   * Notify Playhop (LoadingAPI.ready) that the game finished loading and is interactive
+   */
+  public hasActivePortalSDK(): boolean {
+    if (typeof window === 'undefined') return false;
+    return Boolean(
+      this.ysdk?.adv?.showRewardedVideo ||
+        (this.cgInitialized && window.CrazyGames?.SDK?.ad?.requestAd) ||
+        window.PokiSDK?.rewardedBreak
+    );
+  }
+
+  public async gameReady() {
+    this.isGameReadySent = true;
+    try {
+      const sdk = await this.ensurePlayhopInit();
+      sdk?.features?.LoadingAPI?.ready?.();
+    } catch {}
   }
 
   private onAdStart() {
     this.isAdPlaying = true;
-    const store = useGameStore.getState();
-    this.wasMutedBeforeAd = store.isMuted;
-    // Mute procedural synth audio while ad plays
-    musicManager.setMuted(true);
+    this.syncAudioMute();
   }
 
   private onAdEnd() {
     this.isAdPlaying = false;
-    // Restore audio mute state
-    musicManager.setMuted(this.wasMutedBeforeAd);
+    this.syncAudioMute();
   }
 
   /**
-   * Show a midgame / interstitial ad (e.g. between retries or level completions)
-   * Respects portal cooldown so players aren't overwhelmed with ads.
+   * Show a fullscreen / interstitial ad (Playhop: showFullscreenAdv)
    */
   public async showInterstitialAd(forced: boolean = false): Promise<boolean> {
     const now = Date.now();
     if (!forced && now - this.lastInterstitialTime < this.INTERSTITIAL_COOLDOWN_MS) {
-      // Cooldown active, skip ad to keep gameplay smooth
       return false;
     }
 
     this.onAdStart();
 
     try {
-      // 1. CrazyGames SDK
-      if (window.CrazyGames?.SDK?.ad?.requestAd) {
+      // 1. Playhop / YaGames SDK
+      const ysdk = await this.ensurePlayhopInit();
+      if (ysdk?.adv?.showFullscreenAdv) {
         await new Promise<void>((resolve) => {
-          window.CrazyGames!.SDK!.ad!.requestAd('midgame', {
-            adStarted: () => console.log('[PortalAds] CrazyGames midgame ad started'),
-            adFinished: () => resolve(),
-            adError: (err) => {
-              console.warn('[PortalAds] CrazyGames midgame ad error', err);
+          let done = false;
+          const finish = () => {
+            if (!done) {
+              done = true;
               resolve();
+            }
+          };
+          ysdk.adv!.showFullscreenAdv!({
+            callbacks: {
+              onOpen: () => this.onAdStart(),
+              onClose: () => finish(),
+              onError: () => finish(),
             },
           });
+          setTimeout(finish, 45000);
         });
         this.lastInterstitialTime = Date.now();
         return true;
       }
 
-      // 2. Poki SDK
+      // 2. CrazyGames SDK v3
+      if (window.CrazyGames?.SDK?.ad?.requestAd) {
+        const ready = await this.ensureCrazyGamesInit();
+        if (ready) {
+          await new Promise<void>((resolve) => {
+            let done = false;
+            const finish = () => {
+              if (!done) {
+                done = true;
+                resolve();
+              }
+            };
+            window.CrazyGames!.SDK!.ad!.requestAd('midgame', {
+              adStarted: () => this.onAdStart(),
+              adFinished: () => finish(),
+              adError: () => finish(),
+            });
+            setTimeout(finish, 45000);
+          });
+          this.lastInterstitialTime = Date.now();
+          return true;
+        }
+      }
+
+      // 3. Poki SDK
       if (window.PokiSDK?.commercialBreak) {
         await window.PokiSDK.commercialBreak();
         this.lastInterstitialTime = Date.now();
         return true;
       }
 
-      // 3. Fallback / Dev Mode
-      // Simulates ad break locally if developer wants to test flow
-      console.log('[PortalAds] No portal SDK detected — running in standalone mode');
+      // 4. Standalone / Outside Portal
       this.lastInterstitialTime = Date.now();
       return true;
     } catch (e) {
@@ -137,44 +354,69 @@ class PortalAdsManager {
   }
 
   /**
-   * Show a rewarded video ad (e.g. "Watch Ad to Revive")
-   * Returns true if user watched the ad to completion and earned the reward.
+   * Show a rewarded video ad (Playhop: showRewardedVideo)
    */
   public async showRewardedAd(): Promise<boolean> {
     this.onAdStart();
 
     try {
-      // 1. CrazyGames SDK
-      if (window.CrazyGames?.SDK?.ad?.requestAd) {
+      // 1. Playhop / YaGames SDK
+      const ysdk = await this.ensurePlayhopInit();
+      if (ysdk?.adv?.showRewardedVideo) {
         const rewarded = await new Promise<boolean>((resolve) => {
-          let rewardedSuccess = false;
-          window.CrazyGames!.SDK!.ad!.requestAd('rewarded', {
-            adStarted: () => console.log('[PortalAds] CrazyGames rewarded ad started'),
-            adFinished: () => {
-              rewardedSuccess = true;
-              resolve(true);
-            },
-            adError: (err) => {
-              console.warn('[PortalAds] CrazyGames rewarded ad error', err);
-              resolve(false);
+          let wasRewarded = false;
+          let settled = false;
+          const finish = (result: boolean) => {
+            if (!settled) {
+              settled = true;
+              resolve(result);
+            }
+          };
+          ysdk.adv!.showRewardedVideo!({
+            callbacks: {
+              onOpen: () => this.onAdStart(),
+              onRewarded: () => {
+                wasRewarded = true;
+              },
+              onClose: () => finish(wasRewarded),
+              onError: () => finish(false),
             },
           });
-          // Timeout safety
-          setTimeout(() => {
-            if (!rewardedSuccess) resolve(true);
-          }, 45000);
+          setTimeout(() => finish(wasRewarded), 60000);
         });
         return rewarded;
       }
 
-      // 2. Poki SDK
+      // 2. CrazyGames SDK v3
+      if (window.CrazyGames?.SDK?.ad?.requestAd) {
+        const ready = await this.ensureCrazyGamesInit();
+        if (ready) {
+          const rewarded = await new Promise<boolean>((resolve) => {
+            let settled = false;
+            const finish = (success: boolean) => {
+              if (!settled) {
+                settled = true;
+                resolve(success);
+              }
+            };
+            window.CrazyGames!.SDK!.ad!.requestAd('rewarded', {
+              adStarted: () => this.onAdStart(),
+              adFinished: () => finish(true),
+              adError: () => finish(false),
+            });
+            setTimeout(() => finish(false), 60000);
+          });
+          return rewarded;
+        }
+      }
+
+      // 3. Poki SDK
       if (window.PokiSDK?.rewardedBreak) {
         const success = await window.PokiSDK.rewardedBreak();
         return success ?? true;
       }
 
-      // 3. Standalone simulation for local/direct web testing:
-      // Creates a brief simulated ad dialog so user can test the Revive feature
+      // 4. Standalone simulation for local / direct preview testing
       return await this.simulateRewardedAd();
     } catch (e) {
       console.warn('[PortalAds] Error showing rewarded ad:', e);
@@ -186,7 +428,6 @@ class PortalAdsManager {
 
   private simulateRewardedAd(): Promise<boolean> {
     return new Promise((resolve) => {
-      // Create a temporary stylish in-game simulated ad modal for testing
       const modal = document.createElement('div');
       modal.className = 'fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-4 font-sans text-white';
       modal.innerHTML = `
@@ -230,45 +471,32 @@ class PortalAdsManager {
     });
   }
 
-  /**
-   * Inform the portal that gameplay has begun
-   */
   public gameplayStart() {
     try {
-      if (window.CrazyGames?.SDK?.game?.gameplayStart) {
-        window.CrazyGames.SDK.game.gameplayStart();
+      this.ysdk?.features?.GameplayAPI?.start?.();
+      if (this.cgInitialized) {
+        window.CrazyGames?.SDK?.game?.gameplayStart?.();
       }
-      if (window.PokiSDK?.gameplayStart) {
-        window.PokiSDK.gameplayStart();
-      }
+      window.PokiSDK?.gameplayStart?.();
     } catch {}
   }
 
-  /**
-   * Inform the portal that gameplay has stopped (menu, game over, paused)
-   */
   public gameplayStop() {
     try {
-      if (window.CrazyGames?.SDK?.game?.gameplayStop) {
-        window.CrazyGames.SDK.game.gameplayStop();
+      this.ysdk?.features?.GameplayAPI?.stop?.();
+      if (this.cgInitialized) {
+        window.CrazyGames?.SDK?.game?.gameplayStop?.();
       }
-      if (window.PokiSDK?.gameplayStop) {
-        window.PokiSDK.gameplayStop();
-      }
+      window.PokiSDK?.gameplayStop?.();
     } catch {}
   }
 
-  /**
-   * Inform the portal of a high-engagement celebratory moment (level completed, record broken)
-   */
   public happytime() {
     try {
-      if (window.CrazyGames?.SDK?.game?.happytime) {
-        window.CrazyGames.SDK.game.happytime();
+      if (this.cgInitialized) {
+        window.CrazyGames?.SDK?.game?.happytime?.();
       }
-      if (window.PokiSDK?.happyTime) {
-        window.PokiSDK.happyTime(1.0);
-      }
+      window.PokiSDK?.happyTime?.(1.0);
     } catch {}
   }
 }

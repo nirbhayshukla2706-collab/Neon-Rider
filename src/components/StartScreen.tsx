@@ -7,6 +7,7 @@ import LeaderboardModal from './LeaderboardModal';
 import AuthModal from './AuthModal';
 import { onPilotAuthStateChanged, PilotUser } from '../lib/pilotAuthService';
 import { Trophy, Volume2, VolumeX, User as UserIcon, LogIn, Sparkles, Zap } from 'lucide-react';
+import { AdsterraBanner160x300 } from './AdsterraAd';
 
 export default function StartScreen() {
   const setStatus = useGameStore((s) => s.setStatus);
@@ -98,7 +99,7 @@ export default function StartScreen() {
       {/* Background Graphic matching Version 2 screenshot */}
       <div className="absolute inset-0 z-0">
         <img
-          src="/assets/neon_rider_v2_bg.jpg"
+          src="./assets/neon_rider_v2_bg.jpg"
           alt="Neon Rider 3D Universe"
           className="w-full h-full object-cover object-center pointer-events-none scale-[1.02] transform transition-transform duration-1000"
           referrerPolicy="no-referrer"
@@ -305,6 +306,11 @@ export default function StartScreen() {
           </div>
         </div>
       </main>
+
+      {/* Desktop Right-Side 160x300 Adsterra Banner */}
+      <div className="hidden lg:flex fixed right-4 top-1/2 -translate-y-1/2 z-20 pointer-events-auto">
+        <AdsterraBanner160x300 />
+      </div>
 
       {/* Global Leaderboard Modal */}
       <LeaderboardModal

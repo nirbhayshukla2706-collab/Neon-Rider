@@ -14,6 +14,7 @@ import LevelSelectScreen from './LevelSelectScreen';
 import LevelCompleteModal from './LevelCompleteModal';
 import SettingsModal from './SettingsModal';
 import LeaderboardModal from './LeaderboardModal';
+import { ADSTERRA_DIRECT_LINK, AdsterraNativeBanner } from './AdsterraAd';
 
 function PowerupTimer({ type, endTime }: { type: string; endTime: number }) {
   const [timeLeft, setTimeLeft] = useState(0);
@@ -1524,15 +1525,37 @@ function GameOverOverlay() {
 
           <div className="flex flex-col gap-2.5">
             {!hasRevivedThisRun && (
-              <button
-                id="gameover-revive-btn"
-                onClick={handleRevive}
-                disabled={isAdLoading}
-                className="w-full py-3.5 px-6 bg-gradient-to-r from-emerald-500 via-cyan-500 to-teal-400 border-2 border-emerald-300 text-black font-black tracking-wider text-sm sm:text-base rounded-xl hover:brightness-110 transition-all shadow-[0_0_30px_rgba(52,211,153,0.7)] active:scale-95 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-              >
-                <Video size={18} className="animate-pulse" />
-                <span>{isAdLoading ? 'LOADING AD...' : 'WATCH AD TO REVIVE (+SHIELD)'}</span>
-              </button>
+              portalAds.hasActivePortalSDK() ? (
+                <button
+                  id="gameover-revive-btn"
+                  onClick={handleRevive}
+                  disabled={isAdLoading}
+                  className="w-full py-3.5 px-6 bg-gradient-to-r from-emerald-500 via-cyan-500 to-teal-400 border-2 border-emerald-300 text-black font-black tracking-wider text-sm sm:text-base rounded-xl hover:brightness-110 transition-all shadow-[0_0_30px_rgba(52,211,153,0.7)] active:scale-95 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                >
+                  <Video size={18} className="animate-pulse" />
+                  <span>{isAdLoading ? 'LOADING AD...' : 'WATCH AD TO REVIVE (+SHIELD)'}</span>
+                </button>
+              ) : (
+                <a
+                  id="gameover-revive-btn"
+                  href={ADSTERRA_DIRECT_LINK}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => {
+                    if (isAdLoading) return;
+                    setIsAdLoading(true);
+                    setTimeout(() => {
+                      soundFX.playStart(isMuted);
+                      revivePlayer();
+                      setIsAdLoading(false);
+                    }, 1200);
+                  }}
+                  className="w-full py-3.5 px-6 bg-gradient-to-r from-emerald-500 via-cyan-500 to-teal-400 border-2 border-emerald-300 text-black font-black tracking-wider text-sm sm:text-base rounded-xl hover:brightness-110 transition-all shadow-[0_0_30px_rgba(52,211,153,0.7)] active:scale-95 flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Video size={18} className="animate-pulse" />
+                  <span>{isAdLoading ? 'REVIVING SHIP...' : 'WATCH AD TO REVIVE (+SHIELD)'}</span>
+                </a>
+              )
             )}
 
             <button
@@ -1590,6 +1613,9 @@ function GameOverOverlay() {
               TITLE SCREEN
             </button>
           </div>
+
+          {/* Adsterra Native Banner */}
+          <AdsterraNativeBanner className="mt-4" />
         </div>
       </div>
 

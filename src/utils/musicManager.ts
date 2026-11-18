@@ -12,6 +12,7 @@ class MusicManager {
   private masterGain: GainNode | null = null;
   private currentTheme: MusicTheme = 'none';
   private isMuted: boolean = false;
+  private forceMuted: boolean = false;
   private volume: number = 0.45;
   private isRunning: boolean = false;
   private intervalId: number | null = null;
@@ -48,7 +49,7 @@ class MusicManager {
       if (AudioCtx) {
         this.ctx = new AudioCtx();
         this.masterGain = this.ctx.createGain();
-        this.masterGain.gain.setValueAtTime(this.isMuted ? 0 : this.volume, this.ctx.currentTime);
+        this.masterGain.gain.setValueAtTime((this.isMuted || this.forceMuted) ? 0 : this.volume, this.ctx.currentTime);
         this.masterGain.connect(this.ctx.destination);
       }
     }
@@ -70,23 +71,29 @@ class MusicManager {
     }
   }
 
-  public setMuted(muted: boolean) {
-    this.isMuted = muted;
+  private updateEffectiveGain() {
     const ctx = this.getContext();
     if (ctx && this.masterGain) {
-      const target = muted ? 0 : this.volume;
+      const effectivelyMuted = this.isMuted || this.forceMuted;
+      const target = effectivelyMuted ? 0 : this.volume;
       this.masterGain.gain.cancelScheduledValues(ctx.currentTime);
-      this.masterGain.gain.linearRampToValueAtTime(target, ctx.currentTime + 0.15);
+      this.masterGain.gain.linearRampToValueAtTime(target, ctx.currentTime + 0.1);
     }
+  }
+
+  public setMuted(muted: boolean) {
+    this.isMuted = muted;
+    this.updateEffectiveGain();
+  }
+
+  public setForceMuted(muted: boolean) {
+    this.forceMuted = muted;
+    this.updateEffectiveGain();
   }
 
   public setVolume(vol: number) {
     this.volume = Math.max(0, Math.min(1, vol));
-    const ctx = this.getContext();
-    if (ctx && this.masterGain && !this.isMuted) {
-      this.masterGain.gain.cancelScheduledValues(ctx.currentTime);
-      this.masterGain.gain.linearRampToValueAtTime(this.volume, ctx.currentTime + 0.1);
-    }
+    this.updateEffectiveGain();
   }
 
   public setDifficulty(diff: 'easy' | 'medium' | 'hard' | 'extreme') {

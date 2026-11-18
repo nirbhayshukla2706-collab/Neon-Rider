@@ -3,9 +3,14 @@
 
 class SoundFX {
   private ctx: AudioContext | null = null;
+  private forceMuted: boolean = false;
+
+  public setForceMuted(muted: boolean) {
+    this.forceMuted = muted;
+  }
 
   private getContext(): AudioContext | null {
-    if (typeof window === 'undefined') return null;
+    if (typeof window === 'undefined' || this.forceMuted) return null;
     if (!this.ctx) {
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (AudioCtx) {

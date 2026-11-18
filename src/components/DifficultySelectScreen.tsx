@@ -3,6 +3,7 @@ import { useGameStore, Difficulty, getMaxHealth, getObstacleCount, getPowerupCou
 import { soundFX } from '../utils/audio';
 import { musicManager } from '../utils/musicManager';
 import { ArrowLeft, Heart, Zap, Shield, Sparkles, AlertTriangle, Trophy, Volume2, VolumeX, Flame, Flag } from 'lucide-react';
+import { AdsterraBanner468x60, AdsterraBanner160x300 } from './AdsterraAd';
 
 interface DiffCardData {
   id: Difficulty;
@@ -104,7 +105,7 @@ export default function DifficultySelectScreen() {
       {/* Background Graphic & Atmosphere */}
       <div className="fixed inset-0 z-0 pointer-events-none">
         <img
-          src="/assets/neon_rider_v2_bg.jpg"
+          src="./assets/neon_rider_v2_bg.jpg"
           alt="Universe"
           className="w-full h-full object-cover opacity-35 scale-105"
           referrerPolicy="no-referrer"
@@ -303,7 +304,15 @@ export default function DifficultySelectScreen() {
             );
           })}
         </div>
+
+        {/* Bottom 468x60 Adsterra Banner */}
+        <AdsterraBanner468x60 className="mt-6" />
       </main>
+
+      {/* Desktop Side 160x300 Adsterra Banner */}
+      <div className="hidden xl:flex fixed right-4 top-1/2 -translate-y-1/2 z-20 pointer-events-auto">
+        <AdsterraBanner160x300 />
+      </div>
 
       {/* Footer Navigation Tip */}
       <footer className="relative z-10 w-full text-center text-xs text-cyan-300/60 font-sans tracking-widest uppercase pt-4">
